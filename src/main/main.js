@@ -323,6 +323,7 @@ function createWindow() {
     backgroundColor: '#121418',
     autoHideMenuBar: true,
     title: 'SoundGrid',
+    icon: path.join(__dirname, '../assets/icon.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
