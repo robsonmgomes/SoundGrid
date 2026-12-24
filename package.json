@@ -1,0 +1,48 @@
+{
+  "name": "soundgrid-desktop",
+  "version": "1.0.0",
+  "description": "Botoneira e player de playlists desktop com ordem personalizada e abas configuráveis.",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win --publish never",
+    "build:dir": "electron-builder --win --dir"
+  },
+  "author": "SoundGrid",
+  "license": "MIT",
+  "build": {
+    "appId": "br.com.soundgrid.desktop",
+    "productName": "SoundGrid",
+    "publish": null,
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "SoundGrid"
+    }
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  }
+}

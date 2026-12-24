@@ -1,0 +1,1902 @@
+const TAB_CATALOG = [
+  { id: 'musicas', label: 'Músicas', desc: 'Playlists e músicas completas' },
+  { id: 'sfx', label: 'SFX', desc: 'Efeitos sonoros rápidos' },
+  { id: 'fx', label: 'FX', desc: 'Transições e impactos' },
+  { id: 'trilhas', label: 'Trilhas', desc: 'Trilhas de fundo' },
+  { id: 'vinhetas', label: 'Vinhetas', desc: 'Vinhetas e assinaturas' }
+];
+
+const MAX_PAD_COUNT = 70;
+const DEFAULT_PAD_COUNT = 35;
+
+const COLOR_PRESETS = [
+  '#ef4444', '#dc2626', '#b91c1c', '#f97316', '#ea580c', '#c2410c',
+  '#f59e0b', '#d97706', '#b45309', '#eab308', '#ca8a04', '#84cc16',
+  '#65a30d', '#22c55e', '#16a34a', '#15803d', '#10b981', '#059669',
+  '#14b8a6', '#0d9488', '#06b6d4', '#0891b2', '#0ea5e9', '#0284c7',
+  '#3b82f6', '#2563eb', '#1d4ed8', '#6366f1', '#4f46e5', '#8b5cf6',
+  '#7c3aed', '#a855f7', '#d946ef', '#ec4899', '#e11d48', '#475569'
+];
+const DEFAULT_COLORS = {
+  musicas: '#1e3a5f',
+  sfx: '#4c1d95',
+  fx: '#0f766e',
+  trilhas: '#92400e',
+  vinhetas: '#831843'
+};
+
+let config = null;
+
+// Active playback per pad key: `${tabId}:${index}` -> { audio, tabId, index, fadeTimer }
+const activePlayers = new Map();
+
+// Custom order per tab: tabId -> number[] (pad indices in play order)
+const customOrders = new Map();
+
+// Playlist queue state
+const queueState = {
+  mode: null, // 'all' | 'order' | null
+  tabId: null,
+  items: [], // pad indices
+  cursor: -1,
+  repeat: false
+};
+
+// Editing modal state
+let editingPad = null; // { tabId, index, draftSourceType, draftFilePath, draftFileUrl, draftYoutubeId, draftYoutubeUrl }
+
+let ytBridgePromise = null;
+let ytBridgeFrame = null;
+let ytSeq = 0;
+let draggedPadIndex = null;
+const ytPlayersById = new Map(); // playerId -> playerEntry
+
+// DOM refs
+const tabsListEl = document.getElementById('tabs-list');
+const padGridEl = document.getElementById('pad-grid');
+const playlistNameInput = document.getElementById('playlist-name-input');
+const btnGridSize = document.getElementById('btn-grid-size');
+const ytPlayersHostEl = document.getElementById('yt-players-host');
+const orderCountEl = document.getElementById('order-count');
+const playbackStatusEl = document.getElementById('playback-status');
+const connectionStatusWrapEl = document.getElementById('connection-status-wrap');
+const connectionStatusEl = document.getElementById('connection-status');
+const masterVolumeEl = document.getElementById('master-volume');
+const masterVolumeValueEl = document.getElementById('master-volume-value');
+const vuMeterEl = document.getElementById('vu-meter');
+const fadeSelectEl = document.getElementById('fade-select');
+
+const btnPlayAll = document.getElementById('btn-play-all');
+const btnPlayOrder = document.getElementById('btn-play-order');
+const btnPlayShuffle = document.getElementById('btn-play-shuffle');
+const btnRepeat = document.getElementById('btn-repeat');
+const btnClearOrder = document.getElementById('btn-clear-order');
+const btnBackupSave = document.getElementById('btn-backup-save');
+const btnBackupLoad = document.getElementById('btn-backup-load');
+const btnStopAll = document.getElementById('btn-stop-all');
+const btnSettings = document.getElementById('btn-settings');
+
+const settingsDialog = document.getElementById('settings-dialog');
+const tabsTogglesEl = document.getElementById('tabs-toggles');
+const singleTrackCheckbox = document.getElementById('setting-single-track');
+const normalizeAudioCheckbox = document.getElementById('setting-normalize-audio');
+const boldFocusSelect = document.getElementById('setting-bold-focus');
+const randomColorsCheckbox = document.getElementById('setting-random-colors');
+const btnRandomizeColors = document.getElementById('btn-randomize-colors');
+const audioOutputSelect = document.getElementById('audio-output-select');
+const btnTestOutput = document.getElementById('btn-test-output');
+const btnOpenDataFolder = document.getElementById('btn-open-data-folder');
+
+const padDialog = document.getElementById('pad-dialog');
+const padForm = document.getElementById('pad-form');
+const padDialogTitle = document.getElementById('pad-dialog-title');
+const btnPadPickFile = document.getElementById('btn-pad-pick-file');
+const padFilePathEl = document.getElementById('pad-file-path');
+const padYoutubeInput = document.getElementById('pad-youtube-input');
+const btnPadUseYoutube = document.getElementById('btn-pad-use-youtube');
+const padNameInput = document.getElementById('pad-name-input');
+const padColorInput = document.getElementById('pad-color-input');
+const colorPresetsEl = document.getElementById('color-presets');
+const btnClearColor = document.getElementById('btn-clear-color');
+const padVolumeInput = document.getElementById('pad-volume-input');
+const padVolumeValueEl = document.getElementById('pad-volume-value');
+const padLoopInput = document.getElementById('pad-loop-input');
+const btnPadRemove = document.getElementById('btn-pad-remove');
+const toastContainerEl = document.getElementById('toast-container');
+
+function showToast(message) {
+  const toast = document.createElement('div');
+  toast.className = 'toast';
+  toast.textContent = message;
+  toastContainerEl.appendChild(toast);
+  setTimeout(() => toast.remove(), 3200);
+}
+
+function formatTime(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const total = Math.ceil(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+function padKey(tabId, index) {
+  return `${tabId}:${index}`;
+}
+
+function pickNonAdjacentColor(tabId, index) {
+  const pads = config?.tabs?.[tabId] || [];
+  const cols = getVisiblePadCount() === MAX_PAD_COUNT ? 10 : 7;
+  const rows = getVisiblePadCount() === MAX_PAD_COUNT ? 7 : 5;
+  const row = Math.floor(index / cols);
+  const col = index % cols;
+
+  const forbidden = new Set();
+  for (let dr = -1; dr <= 1; dr++) {
+    for (let dc = -1; dc <= 1; dc++) {
+      if (dr === 0 && dc === 0) continue;
+      const nr = row + dr;
+      const nc = col + dc;
+      if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) continue;
+      const neighbor = pads[nr * cols + nc];
+      if (neighbor?.color) forbidden.add(neighbor.color.toLowerCase());
+    }
+  }
+
+  const candidates = COLOR_PRESETS.filter((hex) => !forbidden.has(hex.toLowerCase()));
+  const pool = candidates.length > 0 ? candidates : COLOR_PRESETS;
+  return pool[Math.floor(Math.random() * pool.length)] || '';
+}
+
+function getDefaultNewPadColor(tabId, index) {
+  if (!config?.randomColorsOnAdd) return '';
+  return pickNonAdjacentColor(tabId, index);
+}
+
+function applyRandomColorsToTab(tabId) {
+  const pads = config.tabs[tabId] || [];
+  let count = 0;
+  for (let i = 0; i < pads.length; i++) {
+    if (pads[i]) {
+      pads[i].color = pickNonAdjacentColor(tabId, i);
+      count++;
+    }
+  }
+  return count;
+}
+
+function parseArtistAndTitle(rawName) {
+  const cleaned = String(rawName || '').trim().replace(/^\d{1,3}\s*[-–.]\s*/, '');
+  const match = cleaned.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+  if (!match) {
+    return { artist: '', title: cleaned || String(rawName || '').trim() };
+  }
+  return {
+    artist: match[1].trim(),
+    title: match[2].trim()
+  };
+}
+
+async function removePadAt(tabId, index) {
+  stopPad(tabId, index, false);
+  config.tabs[tabId][index] = null;
+  const order = getOrderList(tabId);
+  const pos = order.indexOf(index);
+  if (pos !== -1) order.splice(pos, 1);
+  await persistConfig();
+  updateOrderUI();
+  renderGrid();
+}
+
+function normalizeFilePath(filePath) {
+  return String(filePath || '').trim().toLowerCase();
+}
+
+function findDuplicatePadIndex(tabId, filePath, excludeIndex = -1) {
+  const target = normalizeFilePath(filePath);
+  if (!target) return -1;
+  const pads = config.tabs[tabId] || [];
+  return pads.findIndex(
+    (pad, idx) =>
+      idx !== excludeIndex &&
+      pad &&
+      pad.sourceType !== 'youtube' &&
+      normalizeFilePath(pad.filePath) === target
+  );
+}
+
+function findDuplicateYouTubeIndex(tabId, youtubeId, excludeIndex = -1) {
+  const target = String(youtubeId || '').trim();
+  if (!target) return -1;
+  const pads = config.tabs[tabId] || [];
+  return pads.findIndex(
+    (pad, idx) => idx !== excludeIndex && pad && pad.sourceType === 'youtube' && pad.youtubeId === target
+  );
+}
+
+function extractYouTubeVideoId(rawUrl) {
+  const text = String(rawUrl || '').trim();
+  if (!text) return null;
+  try {
+    const parsed = new URL(text);
+    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+    if (host === 'youtu.be') {
+      const id = parsed.pathname.split('/').filter(Boolean)[0] || '';
+      return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
+    }
+    if (host === 'youtube.com' || host === 'music.youtube.com' || host === 'm.youtube.com') {
+      const v = parsed.searchParams.get('v');
+      if (v && /^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      if ((parts[0] === 'shorts' || parts[0] === 'embed' || parts[0] === 'live') && /^[a-zA-Z0-9_-]{11}$/.test(parts[1] || '')) {
+        return parts[1];
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function fetchYouTubeTitle(videoId) {
+  try {
+    const res = await fetch(
+      `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoId}&format=json`,
+      { signal: AbortSignal.timeout(3500) }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.title) return String(data.title).slice(0, 40);
+    }
+  } catch {
+    // Offline or blocked oEmbed; fallback below
+  }
+  return `YouTube (${videoId})`;
+}
+
+function ensureYouTubeBridge() {
+  if (ytBridgeFrame && ytBridgeFrame.contentWindow) {
+    return Promise.resolve(ytBridgeFrame);
+  }
+  if (ytBridgePromise) return ytBridgePromise;
+
+  ytBridgePromise = (async () => {
+    const hostUrl = await window.padApi.getYouTubeHostUrl();
+    if (!hostUrl) {
+      ytBridgePromise = null;
+      throw new Error('Servidor local do YouTube indisponível.');
+    }
+
+    return await new Promise((resolve, reject) => {
+      const iframe = document.createElement('iframe');
+      iframe.src = hostUrl;
+      iframe.allow = 'autoplay; encrypted-media';
+      iframe.style.width = '200px';
+      iframe.style.height = '200px';
+      iframe.style.border = '0';
+
+      const timer = setTimeout(() => {
+        ytBridgePromise = null;
+        iframe.remove();
+        reject(new Error('Tempo esgotado ao inicializar player do YouTube.'));
+      }, 10000);
+
+      iframe.addEventListener('load', () => {
+        clearTimeout(timer);
+        ytBridgeFrame = iframe;
+        resolve(iframe);
+      });
+
+      iframe.addEventListener('error', () => {
+        clearTimeout(timer);
+        ytBridgePromise = null;
+        iframe.remove();
+        reject(new Error('Falha ao carregar bridge do YouTube.'));
+      });
+
+      ytPlayersHostEl.appendChild(iframe);
+    });
+  })();
+
+  return ytBridgePromise;
+}
+
+window.addEventListener('message', (event) => {
+  const data = event.data;
+  if (!data || typeof data !== 'object' || !data.type || !data.playerId) return;
+  const playerEntry = ytPlayersById.get(data.playerId);
+  if (!playerEntry || playerEntry.stopped) return;
+
+  const { tabId, index, fromQueue, padData } = playerEntry;
+  const key = padKey(tabId, index);
+
+  if (data.type === 'yt-progress') {
+    playerEntry.duration = data.duration || 0;
+    playerEntry.currentTime = data.current || 0;
+    if (config.activeTab === tabId) {
+      updatePlayingCardProgress(index, playerEntry.duration, playerEntry.currentTime);
+    }
+  } else if (data.type === 'yt-ended') {
+    ytPlayersById.delete(data.playerId);
+    activePlayers.delete(key);
+    if (fromQueue && queueState.mode && queueState.tabId === tabId) {
+      advanceQueue();
+    } else {
+      renderGrid();
+      updateStatusBar();
+    }
+  } else if (data.type === 'yt-error') {
+    ytPlayersById.delete(data.playerId);
+    activePlayers.delete(key);
+    console.error('Erro YouTube IFrame:', data.code, padData?.youtubeId);
+    const reason =
+      data.code === 101 || data.code === 150
+        ? 'Este vídeo não permite reprodução embutida fora do YouTube.'
+        : `Erro ao reproduzir "${padData?.name || 'YouTube'}" (código ${data.code}).`;
+    showToast(reason);
+    if (fromQueue && queueState.mode && queueState.tabId === tabId) {
+      advanceQueue();
+    } else {
+      renderGrid();
+      updateStatusBar();
+    }
+  }
+});
+
+function getVisiblePadCount() {
+  return config?.padCount === MAX_PAD_COUNT ? MAX_PAD_COUNT : DEFAULT_PAD_COUNT;
+}
+
+let sharedAudioCtx = null;
+let sharedAnalyser = null;
+let sharedLimiter = null;
+let vuDataArray = null;
+const vuLeds = [];
+let vuDisplayLevel = 0;
+const normalizedGainCache = new Map(); // normalized filePath -> linear gain factor
+
+function initVuMeter() {
+  if (!vuMeterEl) return;
+  vuMeterEl.innerHTML = '';
+  vuLeds.length = 0;
+  for (let i = 0; i < 16; i++) {
+    const led = document.createElement('span');
+    led.className = 'vu-led';
+    vuMeterEl.appendChild(led);
+    vuLeds.push(led);
+  }
+
+  const tick = () => {
+    let targetLevel = 0;
+
+    if (activePlayers.size > 0) {
+      let hasFilePlaying = false;
+      let ytMaxVol = 0;
+
+      for (const [, p] of activePlayers.entries()) {
+        if (p.type === 'file' && p.audio && !p.audio.paused) {
+          hasFilePlaying = true;
+        } else if (p.type === 'youtube') {
+          ytMaxVol = Math.max(ytMaxVol, p.currentVolume ?? 1);
+        }
+      }
+
+      if (hasFilePlaying && sharedAnalyser && vuDataArray) {
+        sharedAnalyser.getByteTimeDomainData(vuDataArray);
+        let peak = 0;
+        for (let i = 0; i < vuDataArray.length; i++) {
+          const v = Math.abs(vuDataArray[i] - 128) / 128;
+          if (v > peak) peak = v;
+        }
+        targetLevel = Math.min(1, peak * 1.65);
+      }
+
+      if (ytMaxVol > 0) {
+        const now = performance.now();
+        const pulse = 0.42 + 0.28 * Math.sin(now * 0.011) + 0.18 * Math.sin(now * 0.027);
+        targetLevel = Math.max(targetLevel, Math.min(1, pulse * ytMaxVol));
+      }
+    }
+
+    vuDisplayLevel = targetLevel > vuDisplayLevel
+      ? vuDisplayLevel * 0.45 + targetLevel * 0.55
+      : vuDisplayLevel * 0.82 + targetLevel * 0.18;
+
+    const litCount = Math.round(vuDisplayLevel * vuLeds.length);
+    for (let i = 0; i < vuLeds.length; i++) {
+      const led = vuLeds[i];
+      if (i < litCount) {
+        if (i >= 14) led.className = 'vu-led is-red';
+        else if (i >= 10) led.className = 'vu-led is-amber';
+        else led.className = 'vu-led is-green';
+      } else {
+        led.className = 'vu-led';
+      }
+    }
+
+    requestAnimationFrame(tick);
+  };
+
+  requestAnimationFrame(tick);
+}
+
+async function ensureSharedAudioGraph() {
+  if (!sharedAudioCtx) {
+    sharedAudioCtx = new AudioContext();
+    sharedLimiter = sharedAudioCtx.createDynamicsCompressor();
+    sharedLimiter.threshold.value = -2;
+    sharedLimiter.knee.value = 6;
+    sharedLimiter.ratio.value = 12;
+    sharedLimiter.attack.value = 0.003;
+    sharedLimiter.release.value = 0.15;
+
+    sharedAnalyser = sharedAudioCtx.createAnalyser();
+    sharedAnalyser.fftSize = 256;
+    vuDataArray = new Uint8Array(sharedAnalyser.frequencyBinCount);
+
+    sharedLimiter.connect(sharedAnalyser);
+    sharedAnalyser.connect(sharedAudioCtx.destination);
+  }
+  if (sharedAudioCtx.state === 'suspended') {
+    await sharedAudioCtx.resume();
+  }
+  if (config.outputDeviceId && config.outputDeviceId !== 'default' && typeof sharedAudioCtx.setSinkId === 'function') {
+    await sharedAudioCtx.setSinkId(config.outputDeviceId);
+  }
+}
+
+async function connectAudioToVu(audio, playerEntry) {
+  try {
+    await ensureSharedAudioGraph();
+    const gainNode = sharedAudioCtx.createGain();
+    const source = sharedAudioCtx.createMediaElementSource(audio);
+    source.connect(gainNode);
+    gainNode.connect(sharedLimiter);
+    playerEntry.gainNode = gainNode;
+    audio.volume = 1;
+    setPlayerVolume(playerEntry, playerEntry.baseVolume);
+    return true;
+  } catch (err) {
+    console.warn('VU meter / GainNode fallback sem Web Audio:', err);
+    return false;
+  }
+}
+
+async function computeTrackNormalizationGain(fileUrl, filePath) {
+  const cacheKey = normalizeFilePath(filePath || fileUrl);
+  if (normalizedGainCache.has(cacheKey)) {
+    return normalizedGainCache.get(cacheKey);
+  }
+
+  try {
+    await ensureSharedAudioGraph();
+    const response = await fetch(fileUrl);
+    if (!response.ok) return 1;
+    const arrayBuffer = await response.arrayBuffer();
+    const audioBuffer = await sharedAudioCtx.decodeAudioData(arrayBuffer);
+
+    const channels = audioBuffer.numberOfChannels;
+    const length = audioBuffer.length;
+    const step = 64;
+    let sumSq = 0;
+    let count = 0;
+
+    for (let ch = 0; ch < channels; ch++) {
+      const data = audioBuffer.getChannelData(ch);
+      for (let i = 0; i < length; i += step) {
+        const sample = data[i];
+        const abs = sample < 0 ? -sample : sample;
+        if (abs > 0.005) {
+          sumSq += sample * sample;
+          count++;
+        }
+      }
+    }
+
+    if (count === 0) {
+      normalizedGainCache.set(cacheKey, 1);
+      return 1;
+    }
+
+    const rms = Math.sqrt(sumSq / count);
+    const TARGET_RMS = 0.16;
+    const gain = Math.max(0.35, Math.min(2.8, TARGET_RMS / Math.max(rms, 0.01)));
+    normalizedGainCache.set(cacheKey, gain);
+    return gain;
+  } catch (err) {
+    console.warn('Não foi possível analisar ganho da faixa:', err);
+    return 1;
+  }
+}
+
+function seekPadToRatio(tabId, index, ratio) {
+  const player = activePlayers.get(padKey(tabId, index));
+  if (!player) return;
+  const clamped = Math.max(0, Math.min(1, ratio));
+
+  if (player.type === 'file' && player.audio) {
+    const duration = player.audio.duration || 0;
+    if (duration > 0) {
+      const targetTime = clamped * duration;
+      player.audio.currentTime = targetTime;
+      updatePlayingCardProgress(index, duration, targetTime);
+    }
+  } else if (player.type === 'youtube') {
+    const duration = player.duration || 0;
+    if (duration > 0) {
+      const targetTime = clamped * duration;
+      player.currentTime = targetTime;
+      if (ytBridgeFrame?.contentWindow && player.playerId) {
+        ytBridgeFrame.contentWindow.postMessage(
+          { cmd: 'seekTo', playerId: player.playerId, seconds: targetTime },
+          '*'
+        );
+      }
+      updatePlayingCardProgress(index, duration, targetTime);
+    }
+  }
+}
+
+function updateGridSizeUI() {
+  const count = getVisiblePadCount();
+  btnGridSize.textContent = count === MAX_PAD_COUNT ? '⊞ 70 (10×7)' : '⊞ 35 (7×5)';
+}
+
+function updatePlaylistNameUI() {
+  if (!config) return;
+  playlistNameInput.value = config.playlistNames?.[config.activeTab] || '';
+}
+
+function getOrderList(tabId) {
+  if (!customOrders.has(tabId)) customOrders.set(tabId, []);
+  return customOrders.get(tabId);
+}
+
+async function persistConfig() {
+  config = await window.padApi.saveConfig(config);
+}
+
+function isOnline() {
+  return navigator.onLine !== false;
+}
+
+function updateConnectionStatus() {
+  const online = isOnline();
+  connectionStatusEl.textContent = online ? 'Online' : 'Offline';
+  connectionStatusWrapEl.classList.toggle('is-offline', !online);
+}
+
+function updateOrderUI() {
+  const order = getOrderList(config.activeTab);
+  orderCountEl.textContent = String(order.length);
+  orderCountEl.classList.toggle('is-empty', order.length === 0);
+  btnPlayOrder.classList.toggle('is-active', queueState.mode === 'order');
+  btnPlayAll.classList.toggle('is-active', queueState.mode === 'all');
+  btnPlayShuffle.classList.toggle('is-active', queueState.mode === 'shuffle');
+}
+
+function updateStatusBar() {
+  if (queueState.mode && queueState.cursor >= 0 && queueState.cursor < queueState.items.length) {
+    const currentIdx = queueState.items[queueState.cursor];
+    const currentPad = config.tabs[queueState.tabId]?.[currentIdx];
+    const modeLabel =
+      queueState.mode === 'order'
+        ? 'Ordem Personalizada'
+        : queueState.mode === 'shuffle'
+          ? 'Ordem Aleatória'
+          : 'Tocar Todos';
+    const nextCursor = queueState.cursor + 1;
+    let nextText = queueState.repeat ? ' • Próxima: reinicia lista' : ' • Última da lista';
+    if (nextCursor < queueState.items.length) {
+      const nextIdx = queueState.items[nextCursor];
+      const nextPad = config.tabs[queueState.tabId]?.[nextIdx];
+      nextText = ` • Próxima: Pad ${String(nextIdx + 1).padStart(2, '0')} (${nextPad?.name || ''})`;
+    }
+    playbackStatusEl.textContent = `${modeLabel}: tocando Pad ${String(currentIdx + 1).padStart(2, '0')} (${currentPad?.name || ''})${nextText}`;
+    return;
+  }
+
+  if (activePlayers.size > 0) {
+    playbackStatusEl.textContent = `Reproduzindo ${activePlayers.size} áudio(s) • Esc para parar tudo`;
+    return;
+  }
+
+  playbackStatusEl.textContent = 'Pronto • Clique esquerdo para tocar/adicionar • Clique direito para definir ordem (#1, #2...)';
+}
+
+function renderTabs() {
+  tabsListEl.innerHTML = '';
+  for (const tab of TAB_CATALOG) {
+    if (!config.enabledTabs[tab.id]) continue;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `tab-btn${config.activeTab === tab.id ? ' active' : ''}`;
+    btn.textContent = tab.label;
+    btn.addEventListener('click', async () => {
+      config.activeTab = tab.id;
+      await persistConfig();
+      updatePlaylistNameUI();
+      renderTabs();
+      renderGrid();
+      updateOrderUI();
+      updateStatusBar();
+    });
+    tabsListEl.appendChild(btn);
+  }
+}
+
+function renderGrid() {
+  const tabId = config.activeTab;
+  const pads = config.tabs[tabId] || [];
+  const order = getOrderList(tabId);
+  const visibleCount = getVisiblePadCount();
+  const cols = visibleCount === MAX_PAD_COUNT ? 10 : 7;
+  const rows = visibleCount === MAX_PAD_COUNT ? 7 : 5;
+
+  padGridEl.style.setProperty('--grid-cols', String(cols));
+  padGridEl.style.setProperty('--grid-rows', String(rows));
+  padGridEl.classList.toggle('is-compact', visibleCount === MAX_PAD_COUNT);
+
+  padGridEl.innerHTML = '';
+  for (let i = 0; i < visibleCount; i++) {
+    const padData = pads[i];
+    const key = padKey(tabId, i);
+    const player = activePlayers.get(key);
+    const orderPos = order.indexOf(i);
+
+    const isYouTube = Boolean(padData && (padData.sourceType === 'youtube' || padData.youtubeId));
+    const isOfflineYouTube = isYouTube && !isOnline();
+
+    const card = document.createElement('div');
+    card.className = 'pad';
+    if (!padData) card.classList.add('is-empty');
+    if (player) card.classList.add('is-playing');
+    if (padData?.missing) card.classList.add('is-missing');
+    if (isOfflineYouTube) {
+      card.classList.add('is-offline-yt');
+      card.title = 'Offline — conecte-se à internet para reproduzir este link do YouTube';
+    }
+
+    if (padData && !isOfflineYouTube) {
+      const bg = padData.color || DEFAULT_COLORS[tabId] || '#2563eb';
+      card.style.background = player
+        ? `linear-gradient(135deg, ${bg}, #d97706)`
+        : `linear-gradient(180deg, ${bg}cc, ${bg}66)`;
+    }
+
+    const top = document.createElement('div');
+    top.className = 'pad-top';
+
+    const numGroup = document.createElement('div');
+    numGroup.className = 'pad-num-group';
+
+    const numEl = document.createElement('span');
+    numEl.className = 'pad-num';
+    numEl.textContent = String(i + 1).padStart(2, '0');
+    numGroup.appendChild(numEl);
+
+    if (orderPos !== -1) {
+      const badge = document.createElement('span');
+      badge.className = 'pad-order-badge';
+      badge.textContent = `#${orderPos + 1}`;
+      badge.title = `Música ${orderPos + 1} na ordem`;
+      numGroup.appendChild(badge);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'pad-actions';
+
+    if (player) {
+      const stopBtn = document.createElement('button');
+      stopBtn.type = 'button';
+      stopBtn.className = 'pad-mini-btn';
+      stopBtn.textContent = '■';
+      stopBtn.title = 'Parar este quadrado';
+      stopBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        stopPad(tabId, i, true);
+      });
+
+      const fadeBtn = document.createElement('button');
+      fadeBtn.type = 'button';
+      fadeBtn.className = 'pad-mini-btn';
+      fadeBtn.textContent = '↘';
+      fadeBtn.title = 'Fade out';
+      fadeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        fadeOutPad(tabId, i, true);
+      });
+
+      actions.append(stopBtn, fadeBtn);
+    }
+
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'pad-mini-btn pad-edit-btn';
+    editBtn.textContent = '✎';
+    editBtn.title = padData ? 'Editar música, cor ou volume' : 'Configurar arquivo ou link do YouTube';
+    editBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openPadEditor(tabId, i);
+    });
+    actions.appendChild(editBtn);
+
+    if (padData) {
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'pad-mini-btn pad-remove-btn';
+      removeBtn.textContent = '✕';
+      removeBtn.title = 'Remover música deste quadrado';
+      removeBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        await removePadAt(tabId, i);
+      });
+      actions.appendChild(removeBtn);
+    }
+
+    top.append(numGroup, actions);
+
+    const middle = document.createElement('div');
+    middle.className = 'pad-middle';
+    if (player) {
+      const wrap = document.createElement('div');
+      wrap.className = 'pad-progress-wrap';
+      const bar = document.createElement('div');
+      bar.className = 'pad-progress-bar';
+      let duration = 0;
+      let current = 0;
+      if (player.type === 'file' && player.audio) {
+        duration = player.audio.duration || 0;
+        current = player.audio.currentTime || 0;
+      } else if (player.type === 'youtube') {
+        duration = player.duration || 0;
+        current = player.currentTime || 0;
+      }
+      bar.style.width = duration > 0 ? `${(current / duration) * 100}%` : '0%';
+      wrap.appendChild(bar);
+      wrap.title = 'Clique na barra para escolher o ponto da música';
+      wrap.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const rect = wrap.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const ratio = (e.clientX - rect.left) / rect.width;
+        seekPadToRatio(tabId, i, ratio);
+      });
+
+      const timeEl = document.createElement('span');
+      timeEl.className = 'pad-time';
+      timeEl.textContent = duration > 0 ? `-${formatTime(duration - current)}` : (player.type === 'youtube' ? 'YT' : '0:00');
+
+      middle.append(wrap, timeEl);
+    }
+
+    const bottom = document.createElement('div');
+    bottom.className = 'pad-bottom';
+
+    if (!padData) {
+      const titleEl = document.createElement('div');
+      titleEl.className = 'pad-title';
+      titleEl.textContent = 'Vazio';
+      bottom.appendChild(titleEl);
+    } else if (padData.missing) {
+      const titleEl = document.createElement('div');
+      titleEl.className = 'pad-title';
+      titleEl.textContent = `⚠ Arquivo não encontrado: ${padData.name}`;
+      bottom.appendChild(titleEl);
+    } else {
+      const { artist, title } = parseArtistAndTitle(padData.name);
+      if (artist && title) {
+        const stack = document.createElement('div');
+        stack.className = 'pad-text-stack';
+        const boldFocus = config.boldFocus === 'title' ? 'title' : 'artist';
+
+        const artistEl = document.createElement('div');
+        artistEl.className = `pad-artist${boldFocus === 'artist' ? ' is-bold' : ''}`;
+        artistEl.textContent = artist;
+
+        const songEl = document.createElement('div');
+        songEl.className = `pad-song${boldFocus === 'title' ? ' is-bold' : ''}`;
+        songEl.textContent = title;
+
+        stack.append(artistEl, songEl);
+        bottom.appendChild(stack);
+      } else {
+        const titleEl = document.createElement('div');
+        titleEl.className = 'pad-title';
+        titleEl.textContent = padData.name;
+        bottom.appendChild(titleEl);
+      }
+    }
+
+    if (padData?.loop) {
+      const loopEl = document.createElement('span');
+      loopEl.className = 'pad-loop-tag';
+      loopEl.textContent = '↻';
+      loopEl.title = 'Loop ativo';
+      bottom.appendChild(loopEl);
+    }
+
+    card.append(top, middle, bottom);
+
+    // Left click: pick file if empty, play/stop if filled
+    card.addEventListener('click', async () => {
+      if (!padData) {
+        await assignAudioToPad(tabId, i);
+        return;
+      }
+      if (player) {
+        stopPad(tabId, i, true);
+      } else {
+        cancelQueue();
+        await playPad(tabId, i);
+      }
+    });
+
+    // Right click: toggle in custom play order (#1, #2, #3...)
+    card.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (!padData) {
+        showToast('Adicione uma música neste quadrado antes de definir a ordem.');
+        return;
+      }
+      togglePadOrder(tabId, i);
+    });
+
+    // Drag and drop: reorder pads inside grid OR drop files/YouTube links from outside
+    if (padData) {
+      card.draggable = true;
+      card.addEventListener('dragstart', (e) => {
+        draggedPadIndex = i;
+        card.classList.add('is-dragging');
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('application/x-soundgrid-pad', String(i));
+        }
+      });
+      card.addEventListener('dragend', () => {
+        draggedPadIndex = null;
+        card.classList.remove('is-dragging');
+        padGridEl.querySelectorAll('.pad.is-drag-over').forEach((el) => el.classList.remove('is-drag-over'));
+      });
+    }
+
+    card.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      if (e.dataTransfer) {
+        e.dataTransfer.dropEffect = draggedPadIndex !== null ? 'move' : 'copy';
+      }
+      card.classList.add('is-drag-over');
+    });
+    card.addEventListener('dragleave', () => {
+      card.classList.remove('is-drag-over');
+    });
+    card.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      card.classList.remove('is-drag-over');
+
+      const padIndexRaw = e.dataTransfer?.getData('application/x-soundgrid-pad');
+      const fromIndex = padIndexRaw !== '' && padIndexRaw != null ? Number(padIndexRaw) : draggedPadIndex;
+      if (Number.isInteger(fromIndex) && fromIndex >= 0) {
+        draggedPadIndex = null;
+        if (fromIndex !== i) {
+          await movePadInGrid(tabId, fromIndex, i);
+        }
+        return;
+      }
+
+      const files = Array.from(e.dataTransfer?.files || []);
+      const visibleCount = getVisiblePadCount();
+
+      if (files.length === 0) {
+        const droppedText = e.dataTransfer?.getData('text/uri-list') || e.dataTransfer?.getData('text/plain') || '';
+        const ytId = extractYouTubeVideoId(droppedText);
+        if (ytId) {
+          const dupIndex = findDuplicateYouTubeIndex(tabId, ytId);
+          if (dupIndex !== -1) {
+            showToast(`Este vídeo do YouTube já está adicionado no Pad ${String(dupIndex + 1).padStart(2, '0')}.`);
+            return;
+          }
+          const title = await fetchYouTubeTitle(ytId);
+          config.tabs[tabId][i] = {
+            sourceType: 'youtube',
+            youtubeId: ytId,
+            youtubeUrl: `https://www.youtube.com/watch?v=${ytId}`,
+            name: title,
+            color: getDefaultNewPadColor(tabId, i),
+            volume: 1,
+            loop: false
+          };
+          await persistConfig();
+          renderGrid();
+          showToast('Link do YouTube adicionado!');
+        }
+        return;
+      }
+
+      let targetIndex = i;
+      let addedCount = 0;
+      for (const file of files) {
+        if (targetIndex >= visibleCount) break;
+        const meta = await window.padApi.getDroppedFileInfo(file);
+        if (meta && !meta.missing) {
+          const dupIndex = findDuplicatePadIndex(tabId, meta.filePath);
+          if (dupIndex !== -1) {
+            showToast(`A música "${meta.defaultName}" já está adicionada no Pad ${String(dupIndex + 1).padStart(2, '0')}.`);
+            continue;
+          }
+          config.tabs[tabId][targetIndex] = {
+            sourceType: 'file',
+            filePath: meta.filePath,
+            fileUrl: meta.fileUrl,
+            name: meta.defaultName,
+            color: getDefaultNewPadColor(tabId, targetIndex),
+            volume: 1,
+            loop: false
+          };
+          targetIndex++;
+          addedCount++;
+        }
+      }
+      if (addedCount > 0) {
+        await persistConfig();
+        renderGrid();
+        showToast('Música(s) adicionada(s)!');
+      }
+    });
+
+    padGridEl.appendChild(card);
+  }
+}
+
+async function movePadInGrid(tabId, fromIndex, toIndex) {
+  const pads = config.tabs[tabId];
+  if (!pads || fromIndex === toIndex) return;
+
+  const temp = pads[fromIndex];
+  pads[fromIndex] = pads[toIndex];
+  pads[toIndex] = temp;
+
+  const order = getOrderList(tabId);
+  for (let idx = 0; idx < order.length; idx++) {
+    if (order[idx] === fromIndex) order[idx] = toIndex;
+    else if (order[idx] === toIndex) order[idx] = fromIndex;
+  }
+
+  if (queueState.tabId === tabId && Array.isArray(queueState.items)) {
+    for (let idx = 0; idx < queueState.items.length; idx++) {
+      if (queueState.items[idx] === fromIndex) queueState.items[idx] = toIndex;
+      else if (queueState.items[idx] === toIndex) queueState.items[idx] = fromIndex;
+    }
+  }
+
+  const fromKey = padKey(tabId, fromIndex);
+  const toKey = padKey(tabId, toIndex);
+  const fromPlayer = activePlayers.get(fromKey);
+  const toPlayer = activePlayers.get(toKey);
+  if (fromPlayer || toPlayer) {
+    activePlayers.delete(fromKey);
+    activePlayers.delete(toKey);
+    if (fromPlayer) {
+      fromPlayer.index = toIndex;
+      activePlayers.set(toKey, fromPlayer);
+    }
+    if (toPlayer) {
+      toPlayer.index = fromIndex;
+      activePlayers.set(fromKey, toPlayer);
+    }
+  }
+
+  await persistConfig();
+  updateOrderUI();
+  renderGrid();
+  updateStatusBar();
+}
+
+async function assignAudioToPad(tabId, startIndex) {
+  const picked = await window.padApi.pickAudioFile({ multi: true });
+  if (!picked) return;
+  const metas = Array.isArray(picked) ? picked : [picked];
+  const visibleCount = getVisiblePadCount();
+
+  let targetIndex = startIndex;
+  let addedCount = 0;
+  let skippedFull = 0;
+
+  for (const meta of metas) {
+    if (!meta) continue;
+    const dupIndex = findDuplicatePadIndex(tabId, meta.filePath);
+    if (dupIndex !== -1) {
+      showToast(`A música "${meta.defaultName}" já está adicionada no Pad ${String(dupIndex + 1).padStart(2, '0')}.`);
+      continue;
+    }
+
+    while (targetIndex < visibleCount && config.tabs[tabId][targetIndex]) {
+      targetIndex++;
+    }
+    if (targetIndex >= visibleCount) {
+      skippedFull++;
+      continue;
+    }
+
+    config.tabs[tabId][targetIndex] = {
+      sourceType: 'file',
+      filePath: meta.filePath,
+      fileUrl: meta.fileUrl,
+      name: meta.defaultName,
+      color: getDefaultNewPadColor(tabId, targetIndex),
+      volume: 1,
+      loop: false
+    };
+    targetIndex++;
+    addedCount++;
+  }
+
+  if (addedCount > 0) {
+    await persistConfig();
+    renderGrid();
+    if (addedCount > 1) {
+      showToast(`${addedCount} músicas adicionadas em sequência!`);
+    }
+  }
+  if (skippedFull > 0) {
+    showToast(`${skippedFull} música(s) não couberam na grade atual.`);
+  }
+}
+
+function togglePadOrder(tabId, index) {
+  const order = getOrderList(tabId);
+  const existingPos = order.indexOf(index);
+  if (existingPos === -1) {
+    order.push(index);
+    showToast(`Pad ${String(index + 1).padStart(2, '0')} definido como #${order.length} na ordem.`);
+  } else {
+    order.splice(existingPos, 1);
+    showToast(`Pad ${String(index + 1).padStart(2, '0')} removido da ordem.`);
+  }
+  updateOrderUI();
+  renderGrid();
+}
+
+function cancelQueue() {
+  queueState.mode = null;
+  queueState.tabId = null;
+  queueState.items = [];
+  queueState.cursor = -1;
+  updateOrderUI();
+  updateStatusBar();
+}
+
+async function playPad(tabId, index, fromQueue = false) {
+  const padData = config.tabs[tabId]?.[index];
+  if (!padData) return;
+
+  if (!fromQueue && config.singleTrackOnMusicTabs && (tabId === 'musicas' || tabId === 'trilhas')) {
+    for (const [k, p] of activePlayers.entries()) {
+      if (p.tabId === tabId && k !== padKey(tabId, index)) {
+        fadeOutPad(p.tabId, p.index, false);
+      }
+    }
+  }
+
+  const key = padKey(tabId, index);
+  if (activePlayers.has(key)) {
+    stopPad(tabId, index, false);
+  }
+
+  if (padData.sourceType === 'youtube' || padData.youtubeId) {
+    await playYouTubePad(tabId, index, padData, fromQueue);
+    return;
+  }
+
+  const initialVol = Math.max(0, Math.min(1, config.masterVolume * (padData.volume ?? 1)));
+  const audio = new Audio(padData.fileUrl);
+  audio.loop = !fromQueue && Boolean(padData.loop);
+  audio.volume = initialVol;
+
+  if (config.outputDeviceId && config.outputDeviceId !== 'default' && typeof audio.setSinkId === 'function') {
+    try {
+      await audio.setSinkId(config.outputDeviceId);
+    } catch (err) {
+      console.warn('Não foi possível aplicar dispositivo de saída:', err);
+    }
+  }
+
+  const cachedNorm = normalizedGainCache.get(normalizeFilePath(padData.filePath || padData.fileUrl));
+  const playerEntry = {
+    type: 'file',
+    audio,
+    padData,
+    gainNode: null,
+    baseVolume: initialVol,
+    normGain: cachedNorm ?? 1,
+    tabId,
+    index,
+    fadeTimer: null,
+    stopped: false
+  };
+  activePlayers.set(key, playerEntry);
+
+  audio.addEventListener('timeupdate', () => {
+    if (!playerEntry.stopped && config.activeTab === tabId) updatePlayingCardProgress(index, audio.duration, audio.currentTime);
+  });
+
+  audio.addEventListener('ended', () => {
+    if (playerEntry.stopped) return;
+    activePlayers.delete(key);
+    if (fromQueue && queueState.mode && queueState.tabId === tabId) {
+      advanceQueue();
+    } else {
+      renderGrid();
+      updateStatusBar();
+    }
+  });
+
+  audio.addEventListener('error', () => {
+    if (playerEntry.stopped) return;
+    activePlayers.delete(key);
+    console.error('Erro de áudio:', audio.error, padData.fileUrl);
+    showToast(`Erro ao reproduzir "${padData.name}". Verifique se o arquivo ainda existe.`);
+    if (fromQueue && queueState.mode && queueState.tabId === tabId) {
+      advanceQueue();
+    } else {
+      renderGrid();
+      updateStatusBar();
+    }
+  });
+
+  try {
+    await connectAudioToVu(audio, playerEntry);
+    await audio.play();
+    if (config.normalizeAudio && cachedNorm == null) {
+      computeTrackNormalizationGain(padData.fileUrl, padData.filePath).then((gain) => {
+        if (playerEntry.stopped) return;
+        playerEntry.normGain = gain;
+        setPlayerVolume(playerEntry, playerEntry.baseVolume, true);
+      });
+    }
+  } catch (err) {
+    if (!playerEntry.stopped) {
+      activePlayers.delete(key);
+      console.error('Falha ao iniciar reprodução:', err);
+      showToast(`Não foi possível iniciar "${padData.name}".`);
+    }
+  }
+
+  renderGrid();
+  updateStatusBar();
+}
+
+async function playYouTubePad(tabId, index, padData, fromQueue = false) {
+  const key = padKey(tabId, index);
+  if (!isOnline()) {
+    showToast(`Sem internet (Offline). "${padData.name}" precisa estar online para tocar.`);
+    if (fromQueue && queueState.mode && queueState.tabId === tabId) advanceQueue();
+    return;
+  }
+  const videoId = padData.youtubeId || extractYouTubeVideoId(padData.youtubeUrl);
+  if (!videoId) {
+    showToast(`Link do YouTube inválido em "${padData.name}".`);
+    return;
+  }
+
+  let iframe;
+  try {
+    iframe = await ensureYouTubeBridge();
+  } catch (err) {
+    showToast(err.message || 'YouTube indisponível (verifique sua conexão).');
+    if (fromQueue && queueState.mode && queueState.tabId === tabId) advanceQueue();
+    return;
+  }
+
+  const playerId = `yt-${++ytSeq}`;
+  const initialVol = Math.max(0, Math.min(1, config.masterVolume * (padData.volume ?? 1)));
+  const playerEntry = {
+    type: 'youtube',
+    playerId,
+    padData,
+    fromQueue,
+    duration: 0,
+    currentTime: 0,
+    currentVolume: initialVol,
+    tabId,
+    index,
+    fadeTimer: null,
+    stopped: false
+  };
+
+  activePlayers.set(key, playerEntry);
+  ytPlayersById.set(playerId, playerEntry);
+
+  iframe.contentWindow.postMessage(
+    {
+      cmd: 'play',
+      playerId,
+      videoId,
+      volume: initialVol,
+      loop: !fromQueue && Boolean(padData.loop)
+    },
+    '*'
+  );
+
+  renderGrid();
+  updateStatusBar();
+}
+
+function updatePlayingCardProgress(index, duration, current) {
+  const card = padGridEl.children[index];
+  if (!card) return;
+  const bar = card.querySelector('.pad-progress-bar');
+  const timeEl = card.querySelector('.pad-time');
+  const safeDuration = duration || 0;
+  const safeCurrent = current || 0;
+  if (bar && safeDuration > 0) {
+    bar.style.width = `${(safeCurrent / safeDuration) * 100}%`;
+  }
+  if (timeEl && safeDuration > 0) {
+    timeEl.textContent = `-${formatTime(safeDuration - safeCurrent)}`;
+  }
+}
+
+function setPlayerVolume(player, linearVolume, smooth = false) {
+  const clamped = Math.max(0, Math.min(1, linearVolume));
+  if (player.type === 'youtube') {
+    player.currentVolume = clamped;
+    if (ytBridgeFrame?.contentWindow && player.playerId) {
+      ytBridgeFrame.contentWindow.postMessage({ cmd: 'setVolume', playerId: player.playerId, volume: clamped }, '*');
+    }
+  } else if (player.audio) {
+    player.baseVolume = clamped;
+    if (player.gainNode && sharedAudioCtx) {
+      const effectiveGain = clamped * (config?.normalizeAudio ? (player.normGain ?? 1) : 1);
+      if (smooth) {
+        player.gainNode.gain.setTargetAtTime(effectiveGain, sharedAudioCtx.currentTime, 0.08);
+      } else {
+        player.gainNode.gain.setValueAtTime(effectiveGain, sharedAudioCtx.currentTime);
+      }
+    } else {
+      player.audio.volume = clamped;
+    }
+  }
+}
+
+function getPlayerVolume(player) {
+  if (player.type === 'youtube') return player.currentVolume ?? 1;
+  return player.baseVolume ?? player.audio?.volume ?? 1;
+}
+
+function releasePlayer(player) {
+  player.stopped = true;
+  if (player.fadeTimer) clearInterval(player.fadeTimer);
+  if (player.type === 'youtube') {
+    if (player.playerId) {
+      ytPlayersById.delete(player.playerId);
+      if (ytBridgeFrame?.contentWindow) {
+        ytBridgeFrame.contentWindow.postMessage({ cmd: 'stop', playerId: player.playerId }, '*');
+      }
+    }
+  } else if (player.audio) {
+    player.audio.pause();
+    player.audio.removeAttribute('src');
+    player.audio.load();
+    try {
+      player.gainNode?.disconnect();
+    } catch {
+      // Ignore disconnect errors on teardown
+    }
+    player.gainNode = null;
+  }
+}
+
+function stopPad(tabId, index, stopQueue = true) {
+  const key = padKey(tabId, index);
+  const player = activePlayers.get(key);
+  if (player) {
+    releasePlayer(player);
+    activePlayers.delete(key);
+  }
+  if (stopQueue && queueState.mode) {
+    cancelQueue();
+  } else {
+    renderGrid();
+    updateStatusBar();
+  }
+}
+
+function fadeOutPad(tabId, index, stopQueue = true) {
+  const key = padKey(tabId, index);
+  const player = activePlayers.get(key);
+  if (!player) return;
+
+  const fadeMs = Math.max(200, (config.fadeSeconds || 2) * 1000);
+  const startVol = getPlayerVolume(player);
+  const steps = 20;
+  const intervalMs = fadeMs / steps;
+  let step = 0;
+
+  if (player.fadeTimer) clearInterval(player.fadeTimer);
+  player.fadeTimer = setInterval(() => {
+    step++;
+    const nextVol = startVol * (1 - step / steps);
+    setPlayerVolume(player, nextVol);
+    if (step >= steps) {
+      clearInterval(player.fadeTimer);
+      stopPad(tabId, index, stopQueue);
+    }
+  }, intervalMs);
+}
+
+function stopAll() {
+  for (const [, p] of activePlayers.entries()) {
+    releasePlayer(p);
+  }
+  activePlayers.clear();
+  cancelQueue();
+  renderGrid();
+  updateStatusBar();
+}
+
+function shuffleArray(list) {
+  const arr = [...list];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+async function startQueue(mode) {
+  const tabId = config.activeTab;
+  const pads = config.tabs[tabId] || [];
+  const visibleCount = getVisiblePadCount();
+  let items = [];
+
+  if (mode === 'all' || mode === 'shuffle') {
+    items = pads
+      .slice(0, visibleCount)
+      .map((p, idx) => (p ? idx : -1))
+      .filter((idx) => idx !== -1);
+    if (items.length === 0) {
+      showToast('Adicione pelo menos uma música nesta aba primeiro.');
+      return;
+    }
+    if (mode === 'shuffle') {
+      items = shuffleArray(items);
+    }
+  } else if (mode === 'order') {
+    items = getOrderList(tabId).filter((idx) => idx < visibleCount && Boolean(pads[idx]));
+    if (items.length === 0) {
+      showToast('Clique com o botão direito nos quadrados para definir a ordem (#1, #2...) primeiro.');
+      return;
+    }
+  }
+
+  stopAll();
+  queueState.mode = mode;
+  queueState.tabId = tabId;
+  queueState.items = items;
+  queueState.cursor = 0;
+  updateOrderUI();
+  await playPad(tabId, items[0], true);
+}
+
+async function advanceQueue() {
+  if (!queueState.mode) return;
+  let nextCursor = queueState.cursor + 1;
+  if (nextCursor >= queueState.items.length) {
+    if (queueState.repeat && queueState.items.length > 0) {
+      if (queueState.mode === 'shuffle') {
+        queueState.items = shuffleArray(queueState.items);
+      }
+      nextCursor = 0;
+    } else {
+      cancelQueue();
+      renderGrid();
+      showToast('Playlist finalizada.');
+      return;
+    }
+  }
+  queueState.cursor = nextCursor;
+  await playPad(queueState.tabId, queueState.items[nextCursor], true);
+}
+
+// Settings Dialog
+async function populateAudioOutputs() {
+  if (!navigator.mediaDevices?.enumerateDevices) return;
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const outputs = devices.filter((d) => d.kind === 'audiooutput');
+    audioOutputSelect.innerHTML = '<option value="default">Padrão do sistema</option>';
+    for (const dev of outputs) {
+      if (!dev.deviceId || dev.deviceId === 'default') continue;
+      const opt = document.createElement('option');
+      opt.value = dev.deviceId;
+      opt.textContent = dev.label || `Dispositivo (${dev.deviceId.slice(0, 8)})`;
+      audioOutputSelect.appendChild(opt);
+    }
+    audioOutputSelect.value = config.outputDeviceId || 'default';
+  } catch (err) {
+    console.warn('Erro ao listar dispositivos de áudio:', err);
+  }
+}
+
+function renderSettingsToggles() {
+  tabsTogglesEl.innerHTML = '';
+  for (const tab of TAB_CATALOG) {
+    const row = document.createElement('label');
+    row.className = 'switch-row';
+
+    const info = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = tab.label;
+    const desc = document.createElement('small');
+    desc.textContent = tab.desc;
+    info.append(title, desc);
+
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.className = 'switch-input';
+    input.checked = Boolean(config.enabledTabs[tab.id]);
+
+    input.addEventListener('change', async () => {
+      const enabledCount = TAB_CATALOG.filter((t) =>
+        t.id === tab.id ? input.checked : config.enabledTabs[t.id]
+      ).length;
+
+      if (enabledCount === 0) {
+        input.checked = true;
+        showToast('Pelo menos uma aba precisa ficar ativada.');
+        return;
+      }
+
+      config.enabledTabs[tab.id] = input.checked;
+      if (!config.enabledTabs[config.activeTab]) {
+        config.activeTab = TAB_CATALOG.find((t) => config.enabledTabs[t.id]).id;
+      }
+      await persistConfig();
+      renderTabs();
+      renderGrid();
+      updateOrderUI();
+    });
+
+    row.append(info, input);
+    tabsTogglesEl.appendChild(row);
+  }
+}
+
+async function openSettings() {
+  renderSettingsToggles();
+  singleTrackCheckbox.checked = Boolean(config.singleTrackOnMusicTabs);
+  normalizeAudioCheckbox.checked = Boolean(config.normalizeAudio);
+  boldFocusSelect.value = config.boldFocus === 'title' ? 'title' : 'artist';
+  randomColorsCheckbox.checked = Boolean(config.randomColorsOnAdd);
+  await populateAudioOutputs();
+  settingsDialog.showModal();
+}
+
+// Pad Editor Dialog
+function openPadEditor(tabId, index) {
+  const padData = config.tabs[tabId][index];
+  const isYouTube = padData && (padData.sourceType === 'youtube' || padData.youtubeId);
+
+  editingPad = {
+    tabId,
+    index,
+    draftSourceType: padData ? (isYouTube ? 'youtube' : 'file') : null,
+    draftFilePath: padData?.filePath || '',
+    draftFileUrl: padData?.fileUrl || '',
+    draftYoutubeId: padData?.youtubeId || '',
+    draftYoutubeUrl: padData?.youtubeUrl || ''
+  };
+
+  padDialogTitle.textContent = padData
+    ? `Editar Quadrado ${String(index + 1).padStart(2, '0')}`
+    : `Configurar Quadrado ${String(index + 1).padStart(2, '0')}`;
+
+  if (isYouTube) {
+    padFilePathEl.textContent = 'Nenhum arquivo (usando YouTube)';
+    padFilePathEl.title = '';
+    padYoutubeInput.value = padData.youtubeUrl || `https://www.youtube.com/watch?v=${padData.youtubeId}`;
+  } else {
+    padFilePathEl.textContent = padData?.filePath || 'Nenhum arquivo';
+    padFilePathEl.title = padData?.filePath || '';
+    padYoutubeInput.value = '';
+  }
+
+  padNameInput.value = padData?.name || '';
+  padColorInput.value = padData?.color || DEFAULT_COLORS[tabId] || '#2563eb';
+  const volPct = Math.round((padData?.volume ?? 1) * 100);
+  padVolumeInput.value = String(volPct);
+  padVolumeValueEl.textContent = `${volPct}%`;
+  padLoopInput.checked = Boolean(padData?.loop);
+  btnPadRemove.style.display = padData ? '' : 'none';
+
+  padDialog.showModal();
+}
+
+function initColorPresets() {
+  colorPresetsEl.innerHTML = '';
+  for (const hex of COLOR_PRESETS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'color-swatch';
+    btn.style.background = hex;
+    btn.title = hex;
+    btn.addEventListener('click', () => {
+      padColorInput.value = hex;
+    });
+    colorPresetsEl.appendChild(btn);
+  }
+}
+
+// Event Listeners
+btnPlayAll.addEventListener('click', () => startQueue('all'));
+btnPlayOrder.addEventListener('click', () => startQueue('order'));
+btnPlayShuffle.addEventListener('click', () => startQueue('shuffle'));
+
+playlistNameInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    playlistNameInput.blur();
+  }
+});
+
+playlistNameInput.addEventListener('change', async () => {
+  if (!config) return;
+  if (!config.playlistNames) config.playlistNames = {};
+  const upper = playlistNameInput.value.trim().toUpperCase();
+  playlistNameInput.value = upper;
+  config.playlistNames[config.activeTab] = upper;
+  await persistConfig();
+});
+
+btnBackupSave.addEventListener('click', async () => {
+  const tabId = config.activeTab;
+  const tabMeta = TAB_CATALOG.find((t) => t.id === tabId);
+  const playlistName = playlistNameInput.value.trim().toUpperCase();
+  playlistNameInput.value = playlistName;
+  if (!config.playlistNames) config.playlistNames = {};
+  config.playlistNames[tabId] = playlistName;
+  await persistConfig();
+
+  const res = await window.padApi.exportPlaylist({
+    tabId,
+    tabLabel: tabMeta?.label || tabId,
+    playlistName,
+    padCount: getVisiblePadCount(),
+    pads: config.tabs[tabId] || [],
+    order: getOrderList(tabId)
+  });
+  if (!res.canceled) {
+    showToast(`Backup "${playlistName || tabMeta?.label || tabId}" salvo com sucesso!`);
+  }
+});
+
+btnBackupLoad.addEventListener('click', async () => {
+  const res = await window.padApi.importPlaylist();
+  if (res.canceled) return;
+  if (res.error) {
+    showToast(res.error);
+    return;
+  }
+
+  stopAll();
+  const tabId = config.activeTab;
+  config.tabs[tabId] = res.pads;
+  config.padCount = res.padCount;
+  if (!config.playlistNames) config.playlistNames = {};
+  config.playlistNames[tabId] = res.playlistName || '';
+  customOrders.set(tabId, res.order || []);
+  await persistConfig();
+  updatePlaylistNameUI();
+  updateGridSizeUI();
+  updateOrderUI();
+  renderGrid();
+  updateStatusBar();
+
+  const total = res.pads.filter(Boolean).length;
+  const missingCount = res.pads.filter((p) => p && p.missing).length;
+  const label = res.playlistName ? `"${res.playlistName}"` : 'Playlist';
+  if (missingCount > 0) {
+    showToast(`${label} carregada (${total} músicas, ${missingCount} arquivo(s) não encontrado(s) no PC).`);
+  } else {
+    showToast(`${label} carregada com ${total} música(s)!`);
+  }
+});
+
+btnRepeat.addEventListener('click', () => {
+  queueState.repeat = !queueState.repeat;
+  btnRepeat.setAttribute('aria-pressed', String(queueState.repeat));
+  updateStatusBar();
+});
+
+btnClearOrder.addEventListener('click', () => {
+  const order = getOrderList(config.activeTab);
+  order.length = 0;
+  if (queueState.mode === 'order') cancelQueue();
+  updateOrderUI();
+  renderGrid();
+  showToast('Ordem limpa.');
+});
+
+btnStopAll.addEventListener('click', stopAll);
+btnSettings.addEventListener('click', openSettings);
+
+btnGridSize.addEventListener('click', async () => {
+  config.padCount = getVisiblePadCount() === MAX_PAD_COUNT ? DEFAULT_PAD_COUNT : MAX_PAD_COUNT;
+  await persistConfig();
+  updateGridSizeUI();
+  renderGrid();
+  showToast(`Grade ajustada para ${config.padCount} quadrados.`);
+});
+
+masterVolumeEl.addEventListener('input', async () => {
+  const val = Number(masterVolumeEl.value) / 100;
+  config.masterVolume = val;
+  masterVolumeValueEl.textContent = `${masterVolumeEl.value}%`;
+  for (const [, p] of activePlayers.entries()) {
+    const padData = config.tabs[p.tabId]?.[p.index];
+    setPlayerVolume(p, val * (padData?.volume ?? 1));
+  }
+  await persistConfig();
+});
+
+fadeSelectEl.addEventListener('change', async () => {
+  config.fadeSeconds = Number(fadeSelectEl.value);
+  await persistConfig();
+});
+
+singleTrackCheckbox.addEventListener('change', async () => {
+  config.singleTrackOnMusicTabs = singleTrackCheckbox.checked;
+  await persistConfig();
+});
+
+normalizeAudioCheckbox.addEventListener('change', async () => {
+  config.normalizeAudio = normalizeAudioCheckbox.checked;
+  await persistConfig();
+  for (const [, p] of activePlayers.entries()) {
+    if (p.type !== 'file') continue;
+    if (config.normalizeAudio && p.padData && !normalizedGainCache.has(normalizeFilePath(p.padData.filePath || p.padData.fileUrl))) {
+      computeTrackNormalizationGain(p.padData.fileUrl, p.padData.filePath).then((gain) => {
+        if (p.stopped) return;
+        p.normGain = gain;
+        setPlayerVolume(p, p.baseVolume, true);
+      });
+    } else {
+      setPlayerVolume(p, p.baseVolume, true);
+    }
+  }
+});
+
+boldFocusSelect.addEventListener('change', async () => {
+  config.boldFocus = boldFocusSelect.value === 'title' ? 'title' : 'artist';
+  await persistConfig();
+  renderGrid();
+});
+
+randomColorsCheckbox.addEventListener('change', async () => {
+  config.randomColorsOnAdd = randomColorsCheckbox.checked;
+  if (config.randomColorsOnAdd) {
+    const count = applyRandomColorsToTab(config.activeTab);
+    await persistConfig();
+    renderGrid();
+    if (count > 0) showToast(`Cores aleatórias aplicadas em ${count} quadrado(s)!`);
+    return;
+  }
+  await persistConfig();
+});
+
+btnRandomizeColors.addEventListener('click', async () => {
+  const count = applyRandomColorsToTab(config.activeTab);
+  if (count === 0) {
+    showToast('Nenhum quadrado preenchido nesta aba.');
+    return;
+  }
+  await persistConfig();
+  renderGrid();
+  showToast(`Cores sorteadas em ${count} quadrado(s)!`);
+});
+
+audioOutputSelect.addEventListener('change', async () => {
+  config.outputDeviceId = audioOutputSelect.value;
+  await persistConfig();
+  if (sharedAudioCtx && typeof sharedAudioCtx.setSinkId === 'function') {
+    try {
+      await sharedAudioCtx.setSinkId(config.outputDeviceId);
+    } catch (err) {
+      console.warn('Erro ao trocar saída no contexto de áudio:', err);
+    }
+  }
+  for (const [, p] of activePlayers.entries()) {
+    if (p.type === 'file' && p.audio && typeof p.audio.setSinkId === 'function') {
+      try {
+        await p.audio.setSinkId(config.outputDeviceId);
+      } catch (err) {
+        console.warn('Erro ao trocar saída de áudio:', err);
+      }
+    }
+  }
+});
+
+btnTestOutput.addEventListener('click', async () => {
+  try {
+    const ctx = new AudioContext();
+    if (config.outputDeviceId && config.outputDeviceId !== 'default' && typeof ctx.setSinkId === 'function') {
+      await ctx.setSinkId(config.outputDeviceId);
+    }
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = 523.25;
+    gain.gain.setValueAtTime(0.15, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.35);
+    setTimeout(() => ctx.close(), 500);
+  } catch (err) {
+    showToast('Não foi possível testar a saída de áudio.');
+  }
+});
+
+btnOpenDataFolder.addEventListener('click', () => {
+  window.padApi.openDataFolder();
+});
+
+btnPadPickFile.addEventListener('click', async () => {
+  const meta = await window.padApi.pickAudioFile();
+  if (!meta || !editingPad) return;
+  const dupIndex = findDuplicatePadIndex(editingPad.tabId, meta.filePath, editingPad.index);
+  if (dupIndex !== -1) {
+    showToast(`A música "${meta.defaultName}" já está adicionada no Pad ${String(dupIndex + 1).padStart(2, '0')}.`);
+    return;
+  }
+  editingPad.draftSourceType = 'file';
+  editingPad.draftFilePath = meta.filePath;
+  editingPad.draftFileUrl = meta.fileUrl;
+  editingPad.draftYoutubeId = '';
+  editingPad.draftYoutubeUrl = '';
+  padFilePathEl.textContent = meta.filePath;
+  padFilePathEl.title = meta.filePath;
+  padYoutubeInput.value = '';
+  if (!padNameInput.value.trim()) {
+    padNameInput.value = meta.defaultName;
+  }
+});
+
+async function applyYouTubeDraft(rawUrl) {
+  if (!editingPad) return false;
+  const videoId = extractYouTubeVideoId(rawUrl);
+  if (!videoId) {
+    showToast('Link do YouTube inválido.');
+    return false;
+  }
+  const dupIndex = findDuplicateYouTubeIndex(editingPad.tabId, videoId, editingPad.index);
+  if (dupIndex !== -1) {
+    showToast(`Este vídeo do YouTube já está adicionado no Pad ${String(dupIndex + 1).padStart(2, '0')}.`);
+    return false;
+  }
+  editingPad.draftSourceType = 'youtube';
+  editingPad.draftYoutubeId = videoId;
+  editingPad.draftYoutubeUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  editingPad.draftFilePath = '';
+  editingPad.draftFileUrl = '';
+  padFilePathEl.textContent = 'Nenhum arquivo (usando YouTube)';
+  padFilePathEl.title = '';
+  if (!padNameInput.value.trim()) {
+    padNameInput.value = await fetchYouTubeTitle(videoId);
+  }
+  return true;
+}
+
+btnPadUseYoutube.addEventListener('click', async () => {
+  const ok = await applyYouTubeDraft(padYoutubeInput.value);
+  if (ok) showToast('Link do YouTube pronto! Clique em Salvar.');
+});
+
+btnClearColor.addEventListener('click', () => {
+  if (!editingPad) return;
+  padColorInput.value = DEFAULT_COLORS[editingPad.tabId] || '#2563eb';
+});
+
+padVolumeInput.addEventListener('input', () => {
+  padVolumeValueEl.textContent = `${padVolumeInput.value}%`;
+});
+
+btnPadRemove.addEventListener('click', async () => {
+  if (!editingPad) return;
+  const { tabId, index } = editingPad;
+  await removePadAt(tabId, index);
+  padDialog.close();
+});
+
+padForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!editingPad) return;
+
+  if (!editingPad.draftSourceType) {
+    if (padYoutubeInput.value.trim()) {
+      const ok = await applyYouTubeDraft(padYoutubeInput.value);
+      if (!ok) return;
+    } else {
+      showToast('Escolha um arquivo no PC ou informe um link do YouTube.');
+      return;
+    }
+  }
+
+  const { tabId, index, draftSourceType, draftFilePath, draftFileUrl, draftYoutubeId, draftYoutubeUrl } = editingPad;
+  const existing = config.tabs[tabId][index] || {};
+  const base = {
+    ...existing,
+    name: padNameInput.value.trim() || 'Sem nome',
+    color: padColorInput.value,
+    volume: Number(padVolumeInput.value) / 100,
+    loop: padLoopInput.checked
+  };
+
+  if (draftSourceType === 'youtube') {
+    delete base.filePath;
+    delete base.fileUrl;
+    config.tabs[tabId][index] = {
+      ...base,
+      sourceType: 'youtube',
+      youtubeId: draftYoutubeId,
+      youtubeUrl: draftYoutubeUrl
+    };
+  } else {
+    delete base.youtubeId;
+    delete base.youtubeUrl;
+    config.tabs[tabId][index] = {
+      ...base,
+      sourceType: 'file',
+      filePath: draftFilePath,
+      fileUrl: draftFileUrl
+    };
+  }
+
+  await persistConfig();
+  padDialog.close();
+  renderGrid();
+});
+
+document.querySelectorAll('[data-close-dialog]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const id = btn.getAttribute('data-close-dialog');
+    document.getElementById(id)?.close();
+  });
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !settingsDialog.open && !padDialog.open) {
+    stopAll();
+  }
+});
+
+window.addEventListener('online', () => {
+  updateConnectionStatus();
+  renderGrid();
+  showToast('Conexão restabelecida (Online).');
+});
+
+window.addEventListener('offline', () => {
+  updateConnectionStatus();
+  renderGrid();
+  showToast('Sem conexão (Offline). Links do YouTube ficaram desativados.');
+});
+
+async function bootstrap() {
+  initColorPresets();
+  initVuMeter();
+  updateConnectionStatus();
+  config = await window.padApi.loadConfig();
+  masterVolumeEl.value = String(Math.round((config.masterVolume ?? 1) * 100));
+  masterVolumeValueEl.textContent = `${masterVolumeEl.value}%`;
+  fadeSelectEl.value = String(config.fadeSeconds ?? 2);
+  updatePlaylistNameUI();
+  updateGridSizeUI();
+  renderTabs();
+  renderGrid();
+  updateOrderUI();
+  updateStatusBar();
+}
+
+bootstrap();
