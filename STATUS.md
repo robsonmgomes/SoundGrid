@@ -20,6 +20,9 @@
 - [x] Paleta expandida para **36 cores** (2×18) + opção de **cores aleatórias sem vizinhos repetidos**.
 - [x] Exibição separada de **Cantor/Banda** e **Música**, com destaque em negrito configurável, além de botão rápido `✕` para remover do quadrado.
 - [x] Nome editável da playlist no topo + exportação/importação de backup `.json`.
+- [x] Ícone oficial criado (`src/assets/icon.ico` e `src/assets/icon.png` com os 4 quadrados coloridos) e integrado à janela e aos executáveis.
+- [x] Repositório publicado no GitHub (`https://github.com/robsonmgomes/SoundGrid`, branch `main`).
+- [x] Instalador NSIS (`dist/SoundGrid Setup 1.0.0.exe`) e executável portátil (`dist/SoundGrid 1.0.0.exe`) compilados com o novo ícone (versões antigas removidas).
 
 ## Limitações Conhecidas
 
@@ -28,5 +31,8 @@
 
 ## Próximos Passos
 
-- [ ] Criar repositório remoto no GitHub e enviar o commit inicial (`git remote add origin ...` + `git push`).
-- [ ] Gerar/atualizar instalador e executável portátil em `dist/` via `npm run build`.
+- Consultar o roadmap detalhado em [PLANO_IMPLEMENTACAO.md](PLANO_IMPLEMENTACAO.md) para iniciar a **Fase 1 (v1.1)**:
+  - Seletor rápido de playlists salvas (perfis/eventos)
+  - Busca / filtro rápido na grade
+  - Destaque visual do próximo quadrado da fila
+  - Atalhos de teclado por quadrado
