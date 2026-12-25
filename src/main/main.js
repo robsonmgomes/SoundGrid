@@ -4,7 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
-const { execFile } = require('child_process');
+const AdmZip = require('adm-zip');
 const { pathToFileURL } = require('url');
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -12,6 +12,7 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 const MAX_PAD_COUNT = 70;
 const DEFAULT_PAD_COUNT = 35;
 const TAB_IDS = ['musicas', 'sfx', 'fx', 'trilhas', 'vinhetas'];
+const ALLOWED_AUDIO_EXTS = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac', '.webm', '.opus']);
 
 function createDefaultConfig() {
   const tabs = {};
@@ -32,6 +33,8 @@ function createDefaultConfig() {
     boldFocus: 'artist',
     randomColorsOnAdd: false,
     playlistNames: {},
+    customOrders: {},
+    continuousPlay: false,
     masterVolume: 1.0,
     fadeSeconds: 2,
     singleTrackOnMusicTabs: true,
@@ -236,28 +239,20 @@ function findSavedPlaylistFile(id) {
   return null;
 }
 
-function runPowerShell(script) {
-  return new Promise((resolve, reject) => {
-    execFile(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-      { windowsHide: true },
-      (err, stdout, stderr) => {
-        if (err) reject(new Error(stderr || err.message));
-        else resolve(stdout);
-      }
-    );
-  });
+function isSafeChildPath(parentDir, targetPath) {
+  const resolvedParent = path.resolve(parentDir);
+  const resolvedTarget = path.resolve(targetPath);
+  return resolvedTarget.startsWith(resolvedParent + path.sep);
 }
 
-function indexFilesInDirectory(rootDir) {
+async function indexFilesInDirectory(rootDir) {
   const map = new Map();
   const stack = [rootDir];
   while (stack.length > 0) {
     const dir = stack.pop();
     let entries;
     try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
+      entries = await fs.promises.readdir(dir, { withFileTypes: true });
     } catch {
       continue;
     }
@@ -317,11 +312,21 @@ function normalizeConfig(raw) {
   }
 
   const normalizedNames = {};
+  const normalizedOrders = {};
   for (const id of TAB_IDS) {
     const val = raw?.playlistNames?.[id];
     normalizedNames[id] = typeof val === 'string' ? val.trim().slice(0, 40) : '';
+    const orderArr = Array.isArray(raw?.customOrders?.[id]) ? raw.customOrders[id] : [];
+    const seen = new Set();
+    normalizedOrders[id] = orderArr.filter((n) => {
+      if (!Number.isInteger(n) || n < 0 || n >= MAX_PAD_COUNT || !cfg.tabs[id][n] || seen.has(n)) return false;
+      seen.add(n);
+      return true;
+    });
   }
   cfg.playlistNames = normalizedNames;
+  cfg.customOrders = normalizedOrders;
+  cfg.continuousPlay = Boolean(raw?.continuousPlay);
 
   if (!cfg.enabledTabs[cfg.activeTab]) {
     cfg.activeTab = TAB_IDS.find((id) => cfg.enabledTabs[id]) || 'musicas';
@@ -353,10 +358,10 @@ function loadConfig() {
   }
 }
 
-function saveConfig(newConfig) {
-  const configPath = getConfigPath();
-  const normalized = normalizeConfig(newConfig);
-  // Strip transient `missing` flag before writing
+let configWriteChain = Promise.resolve();
+let tempWriteSeq = 0;
+
+function writeConfigAtomicallySync(configPath, normalized) {
   const toPersist = {
     ...normalized,
     tabs: Object.fromEntries(
@@ -370,9 +375,21 @@ function saveConfig(newConfig) {
       ])
     )
   };
-  const tmpPath = `${configPath}.tmp`;
+  const tmpPath = `${configPath}.${process.pid}.${++tempWriteSeq}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(toPersist, null, 2), 'utf8');
   fs.renameSync(tmpPath, configPath);
+}
+
+function saveConfig(newConfig) {
+  const configPath = getConfigPath();
+  const normalized = normalizeConfig(newConfig);
+  configWriteChain = configWriteChain
+    .then(() => {
+      writeConfigAtomicallySync(configPath, normalized);
+    })
+    .catch((err) => {
+      console.error('Erro ao salvar configuração:', err);
+    });
   return normalized;
 }
 
@@ -549,6 +566,13 @@ function createWindow() {
     }
   });
 
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (!String(targetUrl || '').startsWith('file://')) {
+      event.preventDefault();
+    }
+  });
+
   mainWindow.maximize();
   mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
 }
@@ -698,9 +722,23 @@ app.whenReady().then(async () => {
         const pkgName = slugifyPlaylistId(path.basename(pickedPath, '.zip'));
         const extractDir = path.join(app.getPath('userData'), 'imported-packages', `${pkgName}-${Date.now()}`);
         fs.mkdirSync(extractDir, { recursive: true });
-        const escapedZip = pickedPath.replace(/'/g, "''");
-        const escapedDest = extractDir.replace(/'/g, "''");
-        await runPowerShell(`Expand-Archive -LiteralPath '${escapedZip}' -DestinationPath '${escapedDest}' -Force`);
+
+        const zip = new AdmZip(pickedPath);
+        const entries = zip.getEntries();
+        for (const entry of entries) {
+          if (entry.isDirectory) continue;
+          const destPath = path.resolve(extractDir, entry.entryName);
+          if (!isSafeChildPath(extractDir, destPath)) {
+            fs.rmSync(extractDir, { recursive: true, force: true });
+            return { canceled: false, error: 'Pacote ZIP bloqueado por conter caminhos inseguros.' };
+          }
+          const ext = path.extname(entry.entryName).toLowerCase();
+          if (entry.entryName !== 'playlist.json' && !ALLOWED_AUDIO_EXTS.has(ext)) {
+            continue;
+          }
+          fs.mkdirSync(path.dirname(destPath), { recursive: true });
+          fs.writeFileSync(destPath, entry.getData());
+        }
 
         const jsonPath = path.join(extractDir, 'playlist.json');
         if (!fs.existsSync(jsonPath)) {
@@ -709,9 +747,12 @@ app.whenReady().then(async () => {
         const rawJson = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
         if (Array.isArray(rawJson.pads)) {
           rawJson.pads = rawJson.pads.map((p) => {
-            if (p && p.bundledRelPath) {
-              const absAudio = path.join(extractDir, p.bundledRelPath);
-              return { ...p, filePath: absAudio };
+            if (p && typeof p.bundledRelPath === 'string') {
+              const absAudio = path.resolve(extractDir, p.bundledRelPath);
+              if (isSafeChildPath(extractDir, absAudio) && ALLOWED_AUDIO_EXTS.has(path.extname(absAudio).toLowerCase())) {
+                return { ...p, filePath: absAudio };
+              }
+              return null;
             }
             return p;
           });
@@ -771,9 +812,9 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(stageDir, 'playlist.json'), JSON.stringify(backup, null, 2), 'utf8');
       if (fs.existsSync(result.filePath)) fs.unlinkSync(result.filePath);
 
-      const escapedStage = path.join(stageDir, '*').replace(/'/g, "''");
-      const escapedZip = result.filePath.replace(/'/g, "''");
-      await runPowerShell(`Compress-Archive -Path '${escapedStage}' -DestinationPath '${escapedZip}' -Force`);
+      const zip = new AdmZip();
+      zip.addLocalFolder(stageDir);
+      zip.writeZip(result.filePath);
 
       return { canceled: false, filePath: result.filePath, copiedFiles };
     } catch (err) {
@@ -790,7 +831,7 @@ app.whenReady().then(async () => {
     });
     if (result.canceled || result.filePaths.length === 0) return { canceled: true };
 
-    const fileIndex = indexFilesInDirectory(result.filePaths[0]);
+    const fileIndex = await indexFilesInDirectory(result.filePaths[0]);
     const normalized = normalizeConfig(currentConfig);
     let updatedCount = 0;
     let remainingMissing = 0;

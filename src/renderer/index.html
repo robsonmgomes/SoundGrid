@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' file: blob:; connect-src 'self' file: https://www.youtube.com; frame-src http://127.0.0.1:* https://www.youtube.com;" />
   <title>SoundGrid</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -573,6 +574,21 @@
         <button type="submit" class="btn btn-primary">Salvar como</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Modal de Confirmação -->
+  <dialog id="confirm-dialog" closedby="any" aria-labelledby="confirm-title">
+    <div class="modal-header">
+      <h1 id="confirm-title">Confirmação</h1>
+      <button type="button" class="btn-close" data-close-dialog="confirm-dialog" aria-label="Fechar">✕</button>
+    </div>
+    <div class="modal-body">
+      <p id="confirm-message" class="section-desc"></p>
+      <div class="modal-footer">
+        <button id="btn-confirm-cancel" type="button" class="btn btn-ghost">Cancelar</button>
+        <button id="btn-confirm-ok" type="button" class="btn btn-danger">Confirmar</button>
+      </div>
+    </div>
   </dialog>
 
   <script src="app.js"></script>

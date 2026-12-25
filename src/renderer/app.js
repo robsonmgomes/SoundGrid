@@ -55,8 +55,12 @@ let editingPad = null; // { tabId, index, draftSourceType, draftFilePath, draftF
 
 let ytBridgePromise = null;
 let ytBridgeFrame = null;
+let ytHostOrigin = '';
 let ytSeq = 0;
 let draggedPadIndex = null;
+let globalPlayGeneration = 0;
+let persistDebounceTimer = null;
+const padPlayTokens = new Map(); // key -> token
 const ytPlayersById = new Map(); // playerId -> playerEntry
 
 // DOM refs
@@ -160,7 +164,30 @@ const saveAsDialog = document.getElementById('save-as-dialog');
 const saveAsForm = document.getElementById('save-as-form');
 const saveAsNameInput = document.getElementById('save-as-name-input');
 const saveAsExportFileCheckbox = document.getElementById('save-as-export-file');
+const confirmDialog = document.getElementById('confirm-dialog');
+const confirmMessageEl = document.getElementById('confirm-message');
+const btnConfirmOk = document.getElementById('btn-confirm-ok');
+const btnConfirmCancel = document.getElementById('btn-confirm-cancel');
 const toastContainerEl = document.getElementById('toast-container');
+
+function askConfirm(message) {
+  return new Promise((resolve) => {
+    confirmMessageEl.textContent = message;
+    const cleanup = (result) => {
+      btnConfirmOk.removeEventListener('click', onOk);
+      btnConfirmCancel.removeEventListener('click', onCancel);
+      confirmDialog.removeEventListener('cancel', onCancel);
+      if (confirmDialog.open) confirmDialog.close();
+      resolve(result);
+    };
+    const onOk = () => cleanup(true);
+    const onCancel = () => cleanup(false);
+    btnConfirmOk.addEventListener('click', onOk, { once: true });
+    btnConfirmCancel.addEventListener('click', onCancel, { once: true });
+    confirmDialog.addEventListener('cancel', onCancel, { once: true });
+    confirmDialog.showModal();
+  });
+}
 
 function showToast(message) {
   const toast = document.createElement('div');
@@ -324,6 +351,7 @@ function ensureYouTubeBridge() {
       ytBridgePromise = null;
       throw new Error('Servidor local do YouTube indisponível.');
     }
+    ytHostOrigin = new URL(hostUrl).origin;
 
     return await new Promise((resolve, reject) => {
       const iframe = document.createElement('iframe');
@@ -360,6 +388,7 @@ function ensureYouTubeBridge() {
 }
 
 window.addEventListener('message', (event) => {
+  if (!ytHostOrigin || event.origin !== ytHostOrigin) return;
   const data = event.data;
   if (!data || typeof data !== 'object' || !data.type || !data.playerId) return;
   const playerEntry = ytPlayersById.get(data.playerId);
@@ -378,7 +407,7 @@ window.addEventListener('message', (event) => {
     const cueIn = config.cuePointsEnabled !== false ? Number(padData?.cueIn || 0) : 0;
     if (cueOut > 0 && playerEntry.currentTime >= cueOut) {
       if (!fromQueue && padData?.loop) {
-        ytBridgeFrame?.contentWindow?.postMessage({ cmd: 'seekTo', playerId: data.playerId, seconds: cueIn }, '*');
+        ytBridgeFrame?.contentWindow?.postMessage({ cmd: 'seekTo', playerId: data.playerId, seconds: cueIn }, ytHostOrigin || '*');
       } else {
         releasePlayer(playerEntry);
         activePlayers.delete(key);
@@ -587,6 +616,19 @@ function refreshDuckingVolumes() {
   }
 }
 
+const MAX_NORM_CACHE_SIZE = 50;
+const MAX_NORM_FILE_BYTES = 50 * 1024 * 1024;
+
+function setNormalizedCache(key, gain) {
+  if (normalizedGainCache.has(key)) {
+    normalizedGainCache.delete(key);
+  } else if (normalizedGainCache.size >= MAX_NORM_CACHE_SIZE) {
+    const oldestKey = normalizedGainCache.keys().next().value;
+    normalizedGainCache.delete(oldestKey);
+  }
+  normalizedGainCache.set(key, gain);
+}
+
 async function connectAudioToVu(audio, playerEntry) {
   try {
     await ensureSharedAudioGraph();
@@ -594,6 +636,7 @@ async function connectAudioToVu(audio, playerEntry) {
     const source = sharedAudioCtx.createMediaElementSource(audio);
     source.connect(gainNode);
     gainNode.connect(sharedLimiter);
+    playerEntry.sourceNode = source;
     playerEntry.gainNode = gainNode;
     audio.volume = 1;
     setPlayerVolume(playerEntry, playerEntry.baseVolume);
@@ -607,14 +650,25 @@ async function connectAudioToVu(audio, playerEntry) {
 async function computeTrackNormalizationGain(fileUrl, filePath) {
   const cacheKey = normalizeFilePath(filePath || fileUrl);
   if (normalizedGainCache.has(cacheKey)) {
-    return normalizedGainCache.get(cacheKey);
+    const val = normalizedGainCache.get(cacheKey);
+    setNormalizedCache(cacheKey, val);
+    return val;
   }
 
   try {
     await ensureSharedAudioGraph();
     const response = await fetch(fileUrl);
     if (!response.ok) return 1;
+    const contentLen = Number(response.headers.get('content-length') || 0);
+    if (contentLen > MAX_NORM_FILE_BYTES) {
+      setNormalizedCache(cacheKey, 1);
+      return 1;
+    }
     const arrayBuffer = await response.arrayBuffer();
+    if (arrayBuffer.byteLength > MAX_NORM_FILE_BYTES) {
+      setNormalizedCache(cacheKey, 1);
+      return 1;
+    }
     const audioBuffer = await sharedAudioCtx.decodeAudioData(arrayBuffer);
 
     const channels = audioBuffer.numberOfChannels;
@@ -636,14 +690,14 @@ async function computeTrackNormalizationGain(fileUrl, filePath) {
     }
 
     if (count === 0) {
-      normalizedGainCache.set(cacheKey, 1);
+      setNormalizedCache(cacheKey, 1);
       return 1;
     }
 
     const rms = Math.sqrt(sumSq / count);
     const TARGET_RMS = 0.16;
     const gain = Math.max(0.35, Math.min(2.8, TARGET_RMS / Math.max(rms, 0.01)));
-    normalizedGainCache.set(cacheKey, gain);
+    setNormalizedCache(cacheKey, gain);
     return gain;
   } catch (err) {
     console.warn('Não foi possível analisar ganho da faixa:', err);
@@ -671,7 +725,7 @@ function seekPadToRatio(tabId, index, ratio) {
       if (ytBridgeFrame?.contentWindow && player.playerId) {
         ytBridgeFrame.contentWindow.postMessage(
           { cmd: 'seekTo', playerId: player.playerId, seconds: targetTime },
-          '*'
+          ytHostOrigin || '*'
         );
       }
       updatePlayingCardProgress(index, duration, targetTime);
@@ -866,14 +920,14 @@ async function togglePausePad(tabId, index) {
   if (player.paused) {
     player.paused = false;
     if (player.type === 'youtube') {
-      ytBridgeFrame?.contentWindow?.postMessage({ cmd: 'resume', playerId: player.playerId }, '*');
+      ytBridgeFrame?.contentWindow?.postMessage({ cmd: 'resume', playerId: player.playerId }, ytHostOrigin || '*');
     } else if (player.audio) {
       await player.audio.play();
     }
   } else {
     player.paused = true;
     if (player.type === 'youtube') {
-      ytBridgeFrame?.contentWindow?.postMessage({ cmd: 'pause', playerId: player.playerId }, '*');
+      ytBridgeFrame?.contentWindow?.postMessage({ cmd: 'pause', playerId: player.playerId }, ytHostOrigin || '*');
     } else if (player.audio) {
       player.audio.pause();
     }
@@ -1000,7 +1054,18 @@ function getOrderList(tabId) {
 }
 
 async function persistConfig() {
+  if (!config) return;
+  config.customOrders = Object.fromEntries(customOrders.entries());
+  config.continuousPlay = Boolean(queueState.continuous);
   config = await window.padApi.saveConfig(config);
+}
+
+function schedulePersistConfig(delayMs = 350) {
+  if (persistDebounceTimer) clearTimeout(persistDebounceTimer);
+  persistDebounceTimer = setTimeout(() => {
+    persistDebounceTimer = null;
+    persistConfig();
+  }, delayMs);
 }
 
 function isOnline() {
@@ -1033,7 +1098,7 @@ function updateStatusBar() {
           ? 'Ordem Aleatória'
           : 'Tocar Todos';
     const nextCursor = queueState.cursor + 1;
-    let nextText = queueState.repeat ? ' • Próxima: reinicia lista' : ' • Última da lista';
+    let nextText = (queueState.repeat || queueState.continuous) ? ' • Próxima: reinicia lista' : ' • Última da lista';
     if (nextCursor < queueState.items.length) {
       const nextIdx = queueState.items[nextCursor];
       const nextPad = config.tabs[queueState.tabId]?.[nextIdx];
@@ -1581,6 +1646,7 @@ function togglePadOrder(tabId, index) {
     order.splice(existingPos, 1);
     showToast(`Pad ${String(index + 1).padStart(2, '0')} removido da ordem.`);
   }
+  schedulePersistConfig(150);
   updateOrderUI();
   renderGrid();
 }
@@ -1617,12 +1683,17 @@ async function playPad(tabId, index, fromQueue = false) {
   }
 
   const key = padKey(tabId, index);
+  const myToken = ++globalPlayGeneration;
+  const startGlobalGen = globalPlayGeneration;
+  padPlayTokens.set(key, myToken);
+
   if (activePlayers.has(key)) {
     stopPad(tabId, index, false);
+    padPlayTokens.set(key, myToken);
   }
 
   if (padData.sourceType === 'youtube' || padData.youtubeId) {
-    await playYouTubePad(tabId, index, padData, fromQueue);
+    await playYouTubePad(tabId, index, padData, fromQueue, myToken);
     return;
   }
 
@@ -1639,13 +1710,21 @@ async function playPad(tabId, index, fromQueue = false) {
     }
   }
 
+  if (padPlayTokens.get(key) !== myToken || startGlobalGen < globalPlayGeneration - 1000) {
+    audio.removeAttribute('src');
+    audio.load();
+    return;
+  }
+
   const cachedNorm = normalizedGainCache.get(normalizeFilePath(padData.filePath || padData.fileUrl));
   const playerEntry = {
     type: 'file',
     audio,
     padData,
+    sourceNode: null,
     gainNode: null,
     baseVolume: initialVol,
+    fadeMultiplier: 1,
     normGain: cachedNorm ?? 1,
     tabId,
     index,
@@ -1726,13 +1805,23 @@ async function playPad(tabId, index, fromQueue = false) {
 
   try {
     await connectAudioToVu(audio, playerEntry);
+    if (playerEntry.stopped || padPlayTokens.get(key) !== myToken) {
+      releasePlayer(playerEntry);
+      activePlayers.delete(key);
+      return;
+    }
     await audio.play();
+    if (playerEntry.stopped || padPlayTokens.get(key) !== myToken) {
+      releasePlayer(playerEntry);
+      activePlayers.delete(key);
+      return;
+    }
     playedPadsInSession.add(key);
     updatePauseUI();
     refreshDuckingVolumes();
     if (config.normalizeAudio && cachedNorm == null) {
       computeTrackNormalizationGain(padData.fileUrl, padData.filePath).then((gain) => {
-        if (playerEntry.stopped) return;
+        if (playerEntry.stopped || playerEntry.fadeTimer) return;
         playerEntry.normGain = gain;
         setPlayerVolume(playerEntry, playerEntry.baseVolume, true);
       });
@@ -1750,8 +1839,9 @@ async function playPad(tabId, index, fromQueue = false) {
   updateStatusBar();
 }
 
-async function playYouTubePad(tabId, index, padData, fromQueue = false) {
+async function playYouTubePad(tabId, index, padData, fromQueue = false, myToken = ++globalPlayGeneration) {
   const key = padKey(tabId, index);
+  padPlayTokens.set(key, myToken);
   if (!isOnline()) {
     showToast(`Sem internet (Offline). "${padData.name}" precisa estar online para tocar.`);
     if (fromQueue && queueState.mode && queueState.tabId === tabId) advanceQueue();
@@ -1772,6 +1862,10 @@ async function playYouTubePad(tabId, index, padData, fromQueue = false) {
     return;
   }
 
+  if (padPlayTokens.get(key) !== myToken) {
+    return;
+  }
+
   const playerId = `yt-${++ytSeq}`;
   const initialVol = Math.max(0, Math.min(1, config.masterVolume * (padData.volume ?? 1)));
   const playerEntry = {
@@ -1782,6 +1876,7 @@ async function playYouTubePad(tabId, index, padData, fromQueue = false) {
     duration: 0,
     currentTime: 0,
     baseVolume: initialVol,
+    fadeMultiplier: 1,
     currentVolume: initialVol * getDuckMultiplierForTab(tabId),
     tabId,
     index,
@@ -1803,14 +1898,14 @@ async function playYouTubePad(tabId, index, padData, fromQueue = false) {
       volume: playerEntry.currentVolume,
       loop: !fromQueue && Boolean(padData.loop)
     },
-    '*'
+    ytHostOrigin || '*'
   );
 
   const cueIn = config.cuePointsEnabled !== false ? Number(padData.cueIn || 0) : 0;
   if (cueIn > 0) {
     setTimeout(() => {
       if (!playerEntry.stopped && ytBridgeFrame?.contentWindow) {
-        ytBridgeFrame.contentWindow.postMessage({ cmd: 'seekTo', playerId, seconds: cueIn }, '*');
+        ytBridgeFrame.contentWindow.postMessage({ cmd: 'seekTo', playerId, seconds: cueIn }, ytHostOrigin || '*');
       }
     }, 900);
   }
@@ -1836,25 +1931,26 @@ function updatePlayingCardProgress(index, duration, current) {
 
 function setPlayerVolume(player, linearVolume, smooth = false) {
   const clamped = Math.max(0, Math.min(1, linearVolume));
-  const duckFactor = player.fadeTimer ? 1 : getDuckMultiplierForTab(player.tabId);
+  const duckFactor = getDuckMultiplierForTab(player.tabId);
+  const fadeFactor = player.fadeMultiplier ?? 1;
   if (player.type === 'youtube') {
     player.baseVolume = clamped;
-    const effective = clamped * duckFactor;
+    const effective = clamped * duckFactor * fadeFactor;
     player.currentVolume = effective;
     if (ytBridgeFrame?.contentWindow && player.playerId) {
-      ytBridgeFrame.contentWindow.postMessage({ cmd: 'setVolume', playerId: player.playerId, volume: effective }, '*');
+      ytBridgeFrame.contentWindow.postMessage({ cmd: 'setVolume', playerId: player.playerId, volume: effective }, ytHostOrigin || '*');
     }
   } else if (player.audio) {
     player.baseVolume = clamped;
     if (player.gainNode && sharedAudioCtx) {
-      const effectiveGain = clamped * duckFactor * (config?.normalizeAudio ? (player.normGain ?? 1) : 1);
+      const effectiveGain = clamped * duckFactor * fadeFactor * (config?.normalizeAudio ? (player.normGain ?? 1) : 1);
       if (smooth) {
         player.gainNode.gain.setTargetAtTime(effectiveGain, sharedAudioCtx.currentTime, 0.08);
       } else {
         player.gainNode.gain.setValueAtTime(effectiveGain, sharedAudioCtx.currentTime);
       }
     } else {
-      player.audio.volume = clamped * duckFactor;
+      player.audio.volume = clamped * duckFactor * fadeFactor;
     }
   }
 }
@@ -1871,7 +1967,7 @@ function releasePlayer(player) {
     if (player.playerId) {
       ytPlayersById.delete(player.playerId);
       if (ytBridgeFrame?.contentWindow) {
-        ytBridgeFrame.contentWindow.postMessage({ cmd: 'stop', playerId: player.playerId }, '*');
+        ytBridgeFrame.contentWindow.postMessage({ cmd: 'stop', playerId: player.playerId }, ytHostOrigin || '*');
       }
     }
   } else if (player.audio) {
@@ -1879,16 +1975,19 @@ function releasePlayer(player) {
     player.audio.removeAttribute('src');
     player.audio.load();
     try {
+      player.sourceNode?.disconnect();
       player.gainNode?.disconnect();
     } catch {
       // Ignore disconnect errors on teardown
     }
+    player.sourceNode = null;
     player.gainNode = null;
   }
 }
 
 function stopPad(tabId, index, stopQueue = true) {
   const key = padKey(tabId, index);
+  padPlayTokens.set(key, ++globalPlayGeneration);
   const player = activePlayers.get(key);
   if (player) {
     releasePlayer(player);
@@ -1910,7 +2009,7 @@ function fadeOutPad(tabId, index, stopQueue = true, customSeconds = null) {
 
   const fadeSec = customSeconds != null ? customSeconds : (config.fadeSeconds || 2);
   const fadeMs = Math.max(200, fadeSec * 1000);
-  const startVol = getPlayerVolume(player);
+  const startMultiplier = player.fadeMultiplier ?? 1;
   const steps = 20;
   const intervalMs = fadeMs / steps;
   let step = 0;
@@ -1918,8 +2017,8 @@ function fadeOutPad(tabId, index, stopQueue = true, customSeconds = null) {
   if (player.fadeTimer) clearInterval(player.fadeTimer);
   player.fadeTimer = setInterval(() => {
     step++;
-    const nextVol = startVol * (1 - step / steps);
-    setPlayerVolume(player, nextVol);
+    player.fadeMultiplier = Math.max(0, startMultiplier * (1 - step / steps));
+    setPlayerVolume(player, getPlayerVolume(player));
     if (step >= steps) {
       clearInterval(player.fadeTimer);
       stopPad(tabId, index, stopQueue);
@@ -1928,6 +2027,8 @@ function fadeOutPad(tabId, index, stopQueue = true, customSeconds = null) {
 }
 
 function stopAll() {
+  globalPlayGeneration++;
+  padPlayTokens.clear();
   for (const [, p] of activePlayers.entries()) {
     releasePlayer(p);
   }
@@ -2253,6 +2354,7 @@ btnPlayAll.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   queueState.continuous = !queueState.continuous;
   updateContinuousPlayUI();
+  schedulePersistConfig(150);
   renderGrid();
   updateStatusBar();
   showToast(
@@ -2335,7 +2437,7 @@ btnDeleteProfile.addEventListener('click', async () => {
   const id = savedPlaylistsSelect.value;
   if (!id) return;
   const selectedText = savedPlaylistsSelect.options[savedPlaylistsSelect.selectedIndex]?.textContent || id;
-  if (!confirm(`Excluir "${selectedText}" da lista rápida de playlists?`)) {
+  if (!(await askConfirm(`Excluir "${selectedText}" da lista rápida de playlists?`))) {
     return;
   }
   await window.padApi.deleteNamedPlaylist(id);
@@ -2476,7 +2578,7 @@ btnNewPlaylist.addEventListener('click', async () => {
   }
   const tabId = config.activeTab;
   const filledCount = (config.tabs[tabId] || []).filter(Boolean).length;
-  if (filledCount > 0 && !confirm('Limpar os quadrados da aba atual para começar uma nova playlist?')) {
+  if (filledCount > 0 && !(await askConfirm('Limpar os quadrados da aba atual para começar uma nova playlist?'))) {
     return;
   }
 
@@ -2519,7 +2621,7 @@ btnGridSize.addEventListener('click', async () => {
   showToast(`Grade ajustada para ${config.padCount} quadrados.`);
 });
 
-masterVolumeEl.addEventListener('input', async () => {
+masterVolumeEl.addEventListener('input', () => {
   const val = Number(masterVolumeEl.value) / 100;
   config.masterVolume = val;
   masterVolumeValueEl.textContent = `${masterVolumeEl.value}%`;
@@ -2527,7 +2629,7 @@ masterVolumeEl.addEventListener('input', async () => {
     const padData = config.tabs[p.tabId]?.[p.index];
     setPlayerVolume(p, val * (padData?.volume ?? 1));
   }
-  await persistConfig();
+  schedulePersistConfig(350);
 });
 
 fadeSelectEl.addEventListener('change', async () => {
@@ -2951,6 +3053,14 @@ padForm.addEventListener('submit', async (e) => {
     }
   }
 
+  const cueInVal = Math.max(0, Number(padCueInInput.value) || 0);
+  const cueOutVal = Math.max(0, Number(padCueOutInput.value) || 0);
+  if (cueOutVal > 0 && cueOutVal <= cueInVal) {
+    showToast('Cue Out deve ser maior que Cue In (ou 0 para tocar até o fim).');
+    padCueOutInput.focus();
+    return;
+  }
+
   const { tabId, index, draftSourceType, draftFilePath, draftFileUrl, draftYoutubeId, draftYoutubeUrl } = editingPad;
   const existing = config.tabs[tabId][index] || {};
   const base = {
@@ -2959,8 +3069,8 @@ padForm.addEventListener('submit', async (e) => {
     color: padColorInput.value,
     volume: Number(padVolumeInput.value) / 100,
     loop: padLoopInput.checked,
-    cueIn: Math.max(0, Number(padCueInInput.value) || 0),
-    cueOut: Math.max(0, Number(padCueOutInput.value) || 0)
+    cueIn: cueInVal,
+    cueOut: cueOutVal
   };
 
   if (draftSourceType === 'youtube') {
@@ -2996,7 +3106,7 @@ document.querySelectorAll('[data-close-dialog]').forEach((btn) => {
 });
 
 window.addEventListener('keydown', async (e) => {
-  if (settingsDialog.open || padDialog.open || saveAsDialog.open) return;
+  if (settingsDialog.open || padDialog.open || saveAsDialog.open || confirmDialog.open) return;
 
   const tag = document.activeElement?.tagName;
   const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
@@ -3049,6 +3159,13 @@ async function bootstrap() {
   initLiveClock();
   updateConnectionStatus();
   config = await window.padApi.loadConfig();
+  if (config.customOrders && typeof config.customOrders === 'object') {
+    for (const [id, arr] of Object.entries(config.customOrders)) {
+      if (Array.isArray(arr)) customOrders.set(id, [...arr]);
+    }
+  }
+  queueState.continuous = Boolean(config.continuousPlay);
+  updateContinuousPlayUI();
   masterVolumeEl.value = String(Math.round((config.masterVolume ?? 1) * 100));
   masterVolumeValueEl.textContent = `${masterVolumeEl.value}%`;
   fadeSelectEl.value = String(config.fadeSeconds ?? 2);
@@ -3061,7 +3178,6 @@ async function bootstrap() {
   initMediaSessionKeys();
   await syncMidiState();
   updatePlaylistNameUI();
-  await refreshSavedPlaylistsSelect();
   updateGridSizeUI();
   await refreshSavedPlaylistsSelect();
   renderTabs();

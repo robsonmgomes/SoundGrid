@@ -1,6 +1,6 @@
 {
   "name": "soundgrid-desktop",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Botoneira e player de playlists desktop com ordem personalizada e abas configuráveis.",
   "main": "src/main/main.js",
   "scripts": {
@@ -16,7 +16,8 @@
     "publish": {
       "provider": "github",
       "owner": "robsonmgomes",
-      "repo": "SoundGrid"
+      "repo": "SoundGrid",
+      "releaseType": "release"
     },
     "directories": {
       "output": "dist"
@@ -57,6 +58,7 @@
     "electron-builder": "^26.0.12"
   },
   "dependencies": {
+    "adm-zip": "^0.6.1",
     "electron-updater": "^6.8.11"
   }
 }
