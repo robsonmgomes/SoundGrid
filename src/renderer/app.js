@@ -34,9 +34,12 @@ let config = null;
 
 // Active playback per pad key: `${tabId}:${index}` -> { audio, tabId, index, fadeTimer }
 const activePlayers = new Map();
+const playedPadsInSession = new Set(); // `${tabId}:${index}`
+let pflPlayer = null; // { key, audio }
 
 // Custom order per tab: tabId -> number[] (pad indices in play order)
 const customOrders = new Map();
+const activePlaylistFiles = new Map(); // tabId -> last saved/loaded .json path
 
 // Playlist queue state
 const queueState = {
@@ -62,11 +65,15 @@ const padGridEl = document.getElementById('pad-grid');
 const playlistNameInput = document.getElementById('playlist-name-input');
 const gridSearchInput = document.getElementById('grid-search-input');
 const savedPlaylistsSelect = document.getElementById('saved-playlists-select');
+const btnDeleteProfile = document.getElementById('btn-delete-profile');
+const btnNewPlaylist = document.getElementById('btn-new-playlist');
 const btnSaveProfile = document.getElementById('btn-save-profile');
 const btnGridSize = document.getElementById('btn-grid-size');
+const btnLiveLock = document.getElementById('btn-live-lock');
 const ytPlayersHostEl = document.getElementById('yt-players-host');
 const orderCountEl = document.getElementById('order-count');
 const playbackStatusEl = document.getElementById('playback-status');
+const liveClockEl = document.getElementById('live-clock');
 const connectionStatusWrapEl = document.getElementById('connection-status-wrap');
 const connectionStatusEl = document.getElementById('connection-status');
 const masterVolumeEl = document.getElementById('master-volume');
@@ -78,6 +85,7 @@ const btnPrevTrack = document.getElementById('btn-prev-track');
 const btnPlayAll = document.getElementById('btn-play-all');
 const iconPlayNormal = document.getElementById('icon-play-normal');
 const iconPlayContinuous = document.getElementById('icon-play-continuous');
+const btnPauseAll = document.getElementById('btn-pause-all');
 const btnNextTrack = document.getElementById('btn-next-track');
 const btnPlayOrder = document.getElementById('btn-play-order');
 const btnPlayShuffle = document.getElementById('btn-play-shuffle');
@@ -126,6 +134,8 @@ const randomColorsCheckbox = document.getElementById('setting-random-colors');
 const btnRandomizeColors = document.getElementById('btn-randomize-colors');
 const audioOutputSelect = document.getElementById('audio-output-select');
 const btnTestOutput = document.getElementById('btn-test-output');
+const pflOutputSelect = document.getElementById('pfl-output-select');
+const btnTestPfl = document.getElementById('btn-test-pfl');
 const btnOpenDataFolder = document.getElementById('btn-open-data-folder');
 
 const padDialog = document.getElementById('pad-dialog');
@@ -146,6 +156,10 @@ const padCueGroupEl = document.getElementById('pad-cue-group');
 const padCueInInput = document.getElementById('pad-cue-in-input');
 const padCueOutInput = document.getElementById('pad-cue-out-input');
 const btnPadRemove = document.getElementById('btn-pad-remove');
+const saveAsDialog = document.getElementById('save-as-dialog');
+const saveAsForm = document.getElementById('save-as-form');
+const saveAsNameInput = document.getElementById('save-as-name-input');
+const saveAsExportFileCheckbox = document.getElementById('save-as-export-file');
 const toastContainerEl = document.getElementById('toast-container');
 
 function showToast(message) {
@@ -434,7 +448,8 @@ function initVuMeter() {
   if (!vuMeterEl) return;
   vuMeterEl.innerHTML = '';
   vuLeds.length = 0;
-  for (let i = 0; i < 16; i++) {
+  const LED_COUNT = 32;
+  for (let i = 0; i < LED_COUNT; i++) {
     const led = document.createElement('span');
     led.className = 'vu-led';
     vuMeterEl.appendChild(led);
@@ -481,8 +496,8 @@ function initVuMeter() {
     for (let i = 0; i < vuLeds.length; i++) {
       const led = vuLeds[i];
       if (i < litCount) {
-        if (i >= 14) led.className = 'vu-led is-red';
-        else if (i >= 10) led.className = 'vu-led is-amber';
+        if (i >= 28) led.className = 'vu-led is-red';
+        else if (i >= 21) led.className = 'vu-led is-amber';
         else led.className = 'vu-led is-green';
       } else {
         led.className = 'vu-led';
@@ -753,6 +768,138 @@ function initMediaSessionKeys() {
   }
 }
 
+function updateLiveLockUI() {
+  const locked = Boolean(config?.liveLock);
+  document.body.classList.toggle('is-live-locked', locked);
+  btnLiveLock.classList.toggle('is-locked', locked);
+  btnLiveLock.textContent = locked ? '🔒' : '🔓';
+  btnLiveLock.setAttribute('aria-pressed', String(locked));
+  btnLiveLock.title = locked
+    ? 'Bloqueio ao Vivo ATIVO (clique para desbloquear edição/arraste)'
+    : 'Ativar Modo Bloqueio ao Vivo (impede editar, arrastar ou remover por acidente)';
+}
+
+function initLiveClock() {
+  if (!liveClockEl) return;
+  const update = () => {
+    liveClockEl.textContent = new Date().toLocaleTimeString('pt-BR', { hour12: false });
+  };
+  update();
+  setInterval(update, 1000);
+}
+
+function stopPfl() {
+  if (!pflPlayer) return;
+  try {
+    pflPlayer.audio.pause();
+    pflPlayer.audio.removeAttribute('src');
+    pflPlayer.audio.load();
+  } catch {
+    // Ignore PFL teardown errors
+  }
+  pflPlayer = null;
+}
+
+async function togglePflPad(tabId, index) {
+  const key = padKey(tabId, index);
+  if (pflPlayer && pflPlayer.key === key) {
+    stopPfl();
+    renderGrid();
+    return;
+  }
+  stopPfl();
+
+  const padData = config.tabs[tabId]?.[index];
+  if (!padData) return;
+  if (padData.sourceType === 'youtube' || padData.youtubeId) {
+    showToast('Pré-escuta no fone (PFL) está disponível apenas para arquivos locais.');
+    return;
+  }
+
+  const audio = new Audio(padData.fileUrl);
+  audio.volume = 0.85;
+  if (config.pflDeviceId && config.pflDeviceId !== 'default' && typeof audio.setSinkId === 'function') {
+    try {
+      await audio.setSinkId(config.pflDeviceId);
+    } catch (err) {
+      console.warn('Erro ao definir saída PFL:', err);
+    }
+  }
+  audio.addEventListener('ended', () => {
+    if (pflPlayer?.key === key) {
+      pflPlayer = null;
+      renderGrid();
+    }
+  });
+  audio.addEventListener('error', () => {
+    if (pflPlayer?.key === key) {
+      pflPlayer = null;
+      renderGrid();
+    }
+    showToast('Não foi possível abrir a pré-escuta deste arquivo.');
+  });
+
+  pflPlayer = { key, audio };
+  try {
+    await audio.play();
+  } catch {
+    stopPfl();
+  }
+  renderGrid();
+}
+
+function updatePauseUI() {
+  let anyPaused = false;
+  for (const [, p] of activePlayers.entries()) {
+    if (p.paused) {
+      anyPaused = true;
+      break;
+    }
+  }
+  btnPauseAll.classList.toggle('is-paused', anyPaused);
+}
+
+async function togglePausePad(tabId, index) {
+  const player = activePlayers.get(padKey(tabId, index));
+  if (!player) return;
+
+  if (player.paused) {
+    player.paused = false;
+    if (player.type === 'youtube') {
+      ytBridgeFrame?.contentWindow?.postMessage({ cmd: 'resume', playerId: player.playerId }, '*');
+    } else if (player.audio) {
+      await player.audio.play();
+    }
+  } else {
+    player.paused = true;
+    if (player.type === 'youtube') {
+      ytBridgeFrame?.contentWindow?.postMessage({ cmd: 'pause', playerId: player.playerId }, '*');
+    } else if (player.audio) {
+      player.audio.pause();
+    }
+  }
+  updatePauseUI();
+  renderGrid();
+}
+
+async function togglePauseAll() {
+  if (activePlayers.size === 0) return;
+  let anyPlaying = false;
+  for (const [, p] of activePlayers.entries()) {
+    if (!p.paused) {
+      anyPlaying = true;
+      break;
+    }
+  }
+  for (const [, p] of activePlayers.entries()) {
+    if (anyPlaying && !p.paused) {
+      await togglePausePad(p.tabId, p.index);
+    } else if (!anyPlaying && p.paused) {
+      await togglePausePad(p.tabId, p.index);
+    }
+  }
+}
+
 function updateGridSizeUI() {
   const count = getVisiblePadCount();
   btnGridSize.textContent = count === MAX_PAD_COUNT ? '⊞ 70 (10×7)' : '⊞ 35 (7×5)';
@@ -780,22 +927,28 @@ async function refreshSavedPlaylistsSelect() {
     const activeName = getCurrentPlaylistDisplayName();
     savedPlaylistsSelect.innerHTML = '';
 
-    const currentOpt = document.createElement('option');
-    currentOpt.value = '';
-    currentOpt.textContent = activeName;
-    savedPlaylistsSelect.appendChild(currentOpt);
+    const matchedItem = list.find(
+      (item) => item.playlistName.trim().toLowerCase() === activeName.toLowerCase()
+    );
 
-    let matchedId = '';
+    if (!matchedItem) {
+      const currentOpt = document.createElement('option');
+      currentOpt.value = '';
+      currentOpt.textContent = activeName.toUpperCase();
+      savedPlaylistsSelect.appendChild(currentOpt);
+    }
+
     for (const item of list) {
       const opt = document.createElement('option');
       opt.value = item.id;
-      opt.textContent = `${item.playlistName} (${item.count})`;
+      opt.textContent = `${item.playlistName.toUpperCase()} (${item.count})`;
       savedPlaylistsSelect.appendChild(opt);
-      if (item.playlistName.trim().toLowerCase() === activeName.toLowerCase()) {
-        matchedId = item.id;
-      }
     }
-    savedPlaylistsSelect.value = matchedId;
+
+    savedPlaylistsSelect.value = matchedItem ? matchedItem.id : '';
+    if (btnDeleteProfile) {
+      btnDeleteProfile.disabled = !matchedItem;
+    }
   } catch (err) {
     console.warn('Erro ao listar playlists salvas:', err);
   }
@@ -948,7 +1101,8 @@ function renderGrid() {
     const card = document.createElement('div');
     card.className = 'pad';
     if (!padData) card.classList.add('is-empty');
-    if (player) card.classList.add('is-playing');
+    if (player && !player.paused) card.classList.add('is-playing');
+    if (player && player.paused) card.classList.add('is-paused');
     if (padData?.missing) card.classList.add('is-missing');
     if (isNextInQueue) card.classList.add('is-next-in-queue');
     if (searchQuery) {
@@ -965,6 +1119,7 @@ function renderGrid() {
       card.style.background = player
         ? `linear-gradient(135deg, ${bg}, #d97706)`
         : `linear-gradient(180deg, ${bg}cc, ${bg}66)`;
+      if (!player) card.style.borderLeft = `3px solid ${bg}`;
     }
 
     const top = document.createElement('div');
@@ -994,6 +1149,14 @@ function renderGrid() {
       numGroup.appendChild(nextBadge);
     }
 
+    if (padData && playedPadsInSession.has(key) && !player) {
+      const playedEl = document.createElement('span');
+      playedEl.className = 'pad-played-tag';
+      playedEl.textContent = '✓';
+      playedEl.title = 'Já tocada nesta sessão';
+      numGroup.appendChild(playedEl);
+    }
+
     if (orderPos !== -1) {
       const badge = document.createElement('span');
       badge.className = 'pad-order-badge';
@@ -1006,6 +1169,16 @@ function renderGrid() {
     actions.className = 'pad-actions';
 
     if (player) {
+      const pauseBtn = document.createElement('button');
+      pauseBtn.type = 'button';
+      pauseBtn.className = 'pad-mini-btn';
+      pauseBtn.textContent = player.paused ? '▶' : '⏸';
+      pauseBtn.title = player.paused ? 'Retomar música' : 'Pausar música';
+      pauseBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        togglePausePad(tabId, i);
+      });
+
       const stopBtn = document.createElement('button');
       stopBtn.type = 'button';
       stopBtn.className = 'pad-mini-btn';
@@ -1026,16 +1199,34 @@ function renderGrid() {
         fadeOutPad(tabId, i, true);
       });
 
-      actions.append(stopBtn, fadeBtn);
+      actions.append(pauseBtn, stopBtn, fadeBtn);
+    }
+
+    if (padData) {
+      const pflBtn = document.createElement('button');
+      pflBtn.type = 'button';
+      const isPflActive = pflPlayer?.key === key;
+      pflBtn.className = `pad-mini-btn pad-hover-btn pad-pfl-btn${isPflActive ? ' is-pfl-active' : ''}`;
+      pflBtn.textContent = '🎧';
+      pflBtn.title = 'Pré-escuta no fone (PFL) • ou Alt + Clique';
+      pflBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        togglePflPad(tabId, i);
+      });
+      actions.appendChild(pflBtn);
     }
 
     const editBtn = document.createElement('button');
     editBtn.type = 'button';
-    editBtn.className = 'pad-mini-btn pad-edit-btn';
+    editBtn.className = 'pad-mini-btn pad-hover-btn pad-edit-btn';
     editBtn.textContent = '✎';
     editBtn.title = padData ? 'Editar música, cor ou volume' : 'Configurar arquivo ou link do YouTube';
     editBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (config.liveLock) {
+        showToast('Modo Bloqueio ao Vivo ativo. Desbloqueie no cadeado para editar.');
+        return;
+      }
       openPadEditor(tabId, i);
     });
     actions.appendChild(editBtn);
@@ -1043,11 +1234,15 @@ function renderGrid() {
     if (padData) {
       const removeBtn = document.createElement('button');
       removeBtn.type = 'button';
-      removeBtn.className = 'pad-mini-btn pad-remove-btn';
+      removeBtn.className = 'pad-mini-btn pad-hover-btn pad-remove-btn';
       removeBtn.textContent = '✕';
       removeBtn.title = 'Remover música deste quadrado';
       removeBtn.addEventListener('click', async (e) => {
         e.stopPropagation();
+        if (config.liveLock) {
+          showToast('Modo Bloqueio ao Vivo ativo. Desbloqueie no cadeado para remover.');
+          return;
+        }
         await removePadAt(tabId, i);
       });
       actions.appendChild(removeBtn);
@@ -1095,7 +1290,7 @@ function renderGrid() {
     if (!padData) {
       const titleEl = document.createElement('div');
       titleEl.className = 'pad-title';
-      titleEl.textContent = 'Vazio';
+      titleEl.textContent = '';
       bottom.appendChild(titleEl);
     } else if (padData.missing) {
       const titleEl = document.createElement('div');
@@ -1137,10 +1332,18 @@ function renderGrid() {
 
     card.append(top, middle, bottom);
 
-    // Left click: pick file if empty, play/stop if filled
-    card.addEventListener('click', async () => {
+    // Left click: pick file if empty, Alt+click for PFL, play/stop if filled
+    card.addEventListener('click', async (e) => {
       if (!padData) {
+        if (config.liveLock) {
+          showToast('Modo Bloqueio ao Vivo ativo. Desbloqueie no cadeado para adicionar.');
+          return;
+        }
         await assignAudioToPad(tabId, i);
+        return;
+      }
+      if (e.altKey) {
+        await togglePflPad(tabId, i);
         return;
       }
       if (player) {
@@ -1164,7 +1367,7 @@ function renderGrid() {
     });
 
     // Drag and drop: reorder pads inside grid OR drop files/YouTube links from outside
-    if (padData) {
+    if (padData && !config.liveLock) {
       card.draggable = true;
       card.addEventListener('dragstart', (e) => {
         draggedPadIndex = i;
@@ -1194,6 +1397,10 @@ function renderGrid() {
     card.addEventListener('drop', async (e) => {
       e.preventDefault();
       card.classList.remove('is-drag-over');
+      if (config.liveLock) {
+        showToast('Modo Bloqueio ao Vivo ativo. Desbloqueie no cadeado para alterar a grade.');
+        return;
+      }
 
       const padIndexRaw = e.dataTransfer?.getData('application/x-soundgrid-pad');
       const fromIndex = padIndexRaw !== '' && padIndexRaw != null ? Number(padIndexRaw) : draggedPadIndex;
@@ -1520,6 +1727,8 @@ async function playPad(tabId, index, fromQueue = false) {
   try {
     await connectAudioToVu(audio, playerEntry);
     await audio.play();
+    playedPadsInSession.add(key);
+    updatePauseUI();
     refreshDuckingVolumes();
     if (config.normalizeAudio && cachedNorm == null) {
       computeTrackNormalizationGain(padData.fileUrl, padData.filePath).then((gain) => {
@@ -1582,6 +1791,8 @@ async function playYouTubePad(tabId, index, padData, fromQueue = false) {
 
   activePlayers.set(key, playerEntry);
   ytPlayersById.set(playerId, playerEntry);
+  playedPadsInSession.add(key);
+  updatePauseUI();
   refreshDuckingVolumes();
 
   iframe.contentWindow.postMessage(
@@ -1721,6 +1932,8 @@ function stopAll() {
     releasePlayer(p);
   }
   activePlayers.clear();
+  stopPfl();
+  updatePauseUI();
   cancelQueue();
   renderGrid();
   updateStatusBar();
@@ -1880,14 +2093,17 @@ async function populateAudioOutputs() {
     const devices = await navigator.mediaDevices.enumerateDevices();
     const outputs = devices.filter((d) => d.kind === 'audiooutput');
     audioOutputSelect.innerHTML = '<option value="default">Padrão do sistema</option>';
+    pflOutputSelect.innerHTML = '<option value="default">Padrão do sistema</option>';
     for (const dev of outputs) {
       if (!dev.deviceId || dev.deviceId === 'default') continue;
       const opt = document.createElement('option');
       opt.value = dev.deviceId;
       opt.textContent = dev.label || `Dispositivo (${dev.deviceId.slice(0, 8)})`;
       audioOutputSelect.appendChild(opt);
+      pflOutputSelect.appendChild(opt.cloneNode(true));
     }
     audioOutputSelect.value = config.outputDeviceId || 'default';
+    pflOutputSelect.value = config.pflDeviceId || 'default';
   } catch (err) {
     console.warn('Erro ao listar dispositivos de áudio:', err);
   }
@@ -2030,6 +2246,7 @@ function initColorPresets() {
 
 // Event Listeners
 btnPrevTrack.addEventListener('click', () => stepTrack(-1));
+btnPauseAll.addEventListener('click', togglePauseAll);
 btnNextTrack.addEventListener('click', () => stepTrack(1));
 btnPlayAll.addEventListener('click', () => startQueue('all'));
 btnPlayAll.addEventListener('contextmenu', (e) => {
@@ -2095,35 +2312,127 @@ btnSaveProfile.addEventListener('click', async () => {
 
 savedPlaylistsSelect.addEventListener('change', async () => {
   const id = savedPlaylistsSelect.value;
+  if (btnDeleteProfile) btnDeleteProfile.disabled = !id;
   if (!id) return;
   const res = await window.padApi.loadNamedPlaylist(id);
   if (res.error) {
     showToast(res.error);
     return;
   }
+  if (res.filePath) {
+    activePlaylistFiles.set(config.activeTab, res.filePath);
+  } else {
+    activePlaylistFiles.delete(config.activeTab);
+  }
   await applyLoadedPlaylistToActiveTab(res);
+});
+
+btnDeleteProfile.addEventListener('click', async () => {
+  if (config.liveLock) {
+    showToast('Modo Bloqueio ao Vivo ativo. Desbloqueie no cadeado para excluir.');
+    return;
+  }
+  const id = savedPlaylistsSelect.value;
+  if (!id) return;
+  const selectedText = savedPlaylistsSelect.options[savedPlaylistsSelect.selectedIndex]?.textContent || id;
+  if (!confirm(`Excluir "${selectedText}" da lista rápida de playlists?`)) {
+    return;
+  }
+  await window.padApi.deleteNamedPlaylist(id);
+  await refreshSavedPlaylistsSelect();
+  showToast('Playlist removida da lista rápida.');
 });
 
 btnBackupSave.addEventListener('click', async () => {
   const tabId = config.activeTab;
   const tabMeta = TAB_CATALOG.find((t) => t.id === tabId);
-  const playlistName = playlistNameInput.value.trim().toUpperCase();
-  playlistNameInput.value = playlistName;
+  const playlistName = playlistNameInput.value.trim();
+
+  if (!playlistName) {
+    saveAsNameInput.value = '';
+    saveAsExportFileCheckbox.checked = true;
+    saveAsDialog.showModal();
+    saveAsNameInput.focus();
+    return;
+  }
+
   if (!config.playlistNames) config.playlistNames = {};
   config.playlistNames[tabId] = playlistName;
+  updatePlaylistNameUI();
   await persistConfig();
 
+  await window.padApi.saveNamedPlaylist({
+    tabId,
+    playlistName,
+    padCount: getVisiblePadCount(),
+    pads: config.tabs[tabId] || [],
+    order: getOrderList(tabId)
+  });
+  await refreshSavedPlaylistsSelect();
+
+  const existingPath = activePlaylistFiles.get(tabId) || '';
   const res = await window.padApi.exportPlaylist({
     tabId,
     tabLabel: tabMeta?.label || tabId,
     playlistName,
     padCount: getVisiblePadCount(),
     pads: config.tabs[tabId] || [],
+    order: getOrderList(tabId),
+    targetPath: existingPath,
+    silent: true
+  });
+  if (!res.canceled && res.filePath) {
+    activePlaylistFiles.set(tabId, res.filePath);
+    showToast(`Alterações salvas em "${playlistName}"!`);
+  }
+});
+
+btnBackupSave.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  saveAsNameInput.value = playlistNameInput.value.trim();
+  saveAsExportFileCheckbox.checked = true;
+  saveAsDialog.showModal();
+  saveAsNameInput.select();
+});
+
+saveAsForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const newName = saveAsNameInput.value.trim();
+  if (!newName) return;
+
+  const tabId = config.activeTab;
+  const tabMeta = TAB_CATALOG.find((t) => t.id === tabId);
+  if (!config.playlistNames) config.playlistNames = {};
+  config.playlistNames[tabId] = newName;
+  playlistNameInput.value = newName;
+  updatePlaylistNameUI();
+  await persistConfig();
+
+  await window.padApi.saveNamedPlaylist({
+    tabId,
+    playlistName: newName,
+    padCount: getVisiblePadCount(),
+    pads: config.tabs[tabId] || [],
     order: getOrderList(tabId)
   });
-  if (!res.canceled) {
-    showToast(`Backup "${playlistName || tabMeta?.label || tabId}" salvo com sucesso!`);
+  await refreshSavedPlaylistsSelect();
+
+  if (saveAsExportFileCheckbox.checked) {
+    const res = await window.padApi.exportPlaylist({
+      tabId,
+      tabLabel: tabMeta?.label || tabId,
+      playlistName: newName,
+      padCount: getVisiblePadCount(),
+      pads: config.tabs[tabId] || [],
+      order: getOrderList(tabId)
+    });
+    if (!res.canceled && res.filePath) {
+      activePlaylistFiles.set(tabId, res.filePath);
+    }
   }
+
+  saveAsDialog.close();
+  showToast(`Playlist salva como "${newName}"!`);
 });
 
 btnBackupLoad.addEventListener('click', async () => {
@@ -2132,6 +2441,11 @@ btnBackupLoad.addEventListener('click', async () => {
   if (res.error) {
     showToast(res.error);
     return;
+  }
+  if (res.filePath && res.filePath.toLowerCase().endsWith('.json')) {
+    activePlaylistFiles.set(config.activeTab, res.filePath);
+  } else {
+    activePlaylistFiles.delete(config.activeTab);
   }
   await applyLoadedPlaylistToActiveTab(res);
 });
@@ -2143,12 +2457,55 @@ btnRepeat.addEventListener('click', () => {
 });
 
 btnClearOrder.addEventListener('click', () => {
+  if (config.liveLock) {
+    showToast('Modo Bloqueio ao Vivo ativo. Desbloqueie no cadeado para limpar a ordem.');
+    return;
+  }
   const order = getOrderList(config.activeTab);
   order.length = 0;
   if (queueState.mode === 'order') cancelQueue();
   updateOrderUI();
   renderGrid();
   showToast('Ordem limpa.');
+});
+
+btnNewPlaylist.addEventListener('click', async () => {
+  if (config.liveLock) {
+    showToast('Modo Bloqueio ao Vivo ativo. Desbloqueie no cadeado para criar nova playlist.');
+    return;
+  }
+  const tabId = config.activeTab;
+  const filledCount = (config.tabs[tabId] || []).filter(Boolean).length;
+  if (filledCount > 0 && !confirm('Limpar os quadrados da aba atual para começar uma nova playlist?')) {
+    return;
+  }
+
+  stopAll();
+  config.tabs[tabId] = Array.from({ length: 70 }, () => null);
+  if (!config.playlistNames) config.playlistNames = {};
+  config.playlistNames[tabId] = '';
+  customOrders.set(tabId, []);
+  activePlaylistFiles.delete(tabId);
+  await persistConfig();
+  updatePlaylistNameUI();
+  await refreshSavedPlaylistsSelect();
+  updateOrderUI();
+  renderGrid();
+  updateStatusBar();
+  playlistNameInput.focus();
+  showToast('Grade limpa! Digite o nome da nova playlist.');
+});
+
+btnLiveLock.addEventListener('click', async () => {
+  config.liveLock = !config.liveLock;
+  updateLiveLockUI();
+  renderGrid();
+  await persistConfig();
+  showToast(
+    config.liveLock
+      ? 'Modo Bloqueio ao Vivo ATIVADO: edição e arraste travados.'
+      : 'Modo Bloqueio ao Vivo desativado.'
+  );
 });
 
 btnStopAll.addEventListener('click', stopAll);
@@ -2325,6 +2682,40 @@ audioOutputSelect.addEventListener('change', async () => {
         console.warn('Erro ao trocar saída de áudio:', err);
       }
     }
+  }
+});
+
+pflOutputSelect.addEventListener('change', async () => {
+  config.pflDeviceId = pflOutputSelect.value;
+  await persistConfig();
+  if (pflPlayer?.audio && typeof pflPlayer.audio.setSinkId === 'function') {
+    try {
+      await pflPlayer.audio.setSinkId(config.pflDeviceId);
+    } catch (err) {
+      console.warn('Erro ao trocar saída PFL:', err);
+    }
+  }
+});
+
+btnTestPfl.addEventListener('click', async () => {
+  try {
+    const ctx = new AudioContext();
+    if (config.pflDeviceId && config.pflDeviceId !== 'default' && typeof ctx.setSinkId === 'function') {
+      await ctx.setSinkId(config.pflDeviceId);
+    }
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = 659.25;
+    gain.gain.setValueAtTime(0.15, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.35);
+    setTimeout(() => ctx.close(), 500);
+  } catch {
+    showToast('Não foi possível testar a saída de pré-escuta.');
   }
 });
 
@@ -2605,7 +2996,7 @@ document.querySelectorAll('[data-close-dialog]').forEach((btn) => {
 });
 
 window.addEventListener('keydown', async (e) => {
-  if (settingsDialog.open || padDialog.open) return;
+  if (settingsDialog.open || padDialog.open || saveAsDialog.open) return;
 
   const tag = document.activeElement?.tagName;
   const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
@@ -2655,6 +3046,7 @@ window.addEventListener('offline', () => {
 async function bootstrap() {
   initColorPresets();
   initVuMeter();
+  initLiveClock();
   updateConnectionStatus();
   config = await window.padApi.loadConfig();
   masterVolumeEl.value = String(Math.round((config.masterVolume ?? 1) * 100));
@@ -2665,6 +3057,7 @@ async function bootstrap() {
     appVersionLabelEl.textContent = `v${verInfo.version}`;
   }
   applyTheme(config.theme);
+  updateLiveLockUI();
   initMediaSessionKeys();
   await syncMidiState();
   updatePlaylistNameUI();

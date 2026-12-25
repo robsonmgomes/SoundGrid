@@ -12,13 +12,13 @@ Player de playlists locais e botoneira (*cartwall*) desktop desenvolvido em **El
   - Bloqueio automático de músicas/links duplicados na mesma aba e relocalizador de pastas movidas.
 - **Modos de reprodução:**
   - **Individual**, **Tocar Todos**, **Ordem Personalizada** (clique direito no quadrado), **Ordem Aleatória (Shuffle)**, **Modo Contínuo** (clique direito no Play), **Anterior / Próxima**, **Repetir** e **`Esc` (`STOP ALL`)**.
-  - Destaque visual do próximo quadrado (`PRÓX.`) e barra de progresso clicável (*seek*).
+  - **Modo Bloqueio ao Vivo (`🔓 / 🔒`)**, **Pausa/Retomar (`⏸`)**, indicador de **Já Tocada (`✓`)**, **Pré-escuta no fone (PFL / `🎧`)**, barra de progresso clicável (*seek*) e destaque visual do próximo quadrado (`PRÓX.`).
 - **Áudio e Visual:**
-  - Barra de volume principal + **VU meter digital** em 16 LEDs quadrados.
+  - Barra de volume de precisão (`280px`) + **VU meter digital de 32 LEDs** quadrados.
   - **Crossfade** entre faixas, **Modo Ducking** (atenua músicas ao tocar SFX/FX/Vinhetas), **Equalizador 3 bandas**, **Normalizador de volume**, seleção de dispositivo de saída (`setSinkId`) e 3 **temas visuais**.
   - Atalhos de teclado (`1–0`, `Q–P`, `A–L`), controladora **MIDI** e teclas de mídia.
 - **Backups e Atualizações:**
-  - Salve playlists na lista rápida (`★`), exporte/importe backups `.json` ou pacotes completos `.zip` (com cópia das músicas) na pasta `Documentos\SoundGrid`.
+  - Crie novas playlists em 1 clique (`+ Nova`), salve silenciosamente no disquete (ou **Salvar Como** com clique direito), alterne ou exclua playlists na lista rápida (integrada com `Documentos\SoundGrid`) e exporte/importe pacotes completos `.zip` com barra de progresso.
   - Verificação de atualizações integrada via **GitHub Releases** (`electron-updater`).
 
 ## Scripts

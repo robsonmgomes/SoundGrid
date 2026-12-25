@@ -38,12 +38,24 @@
           <polygon points="13 5 21 12 13 19 13 5"></polygon>
         </svg>
       </button>
+      <button id="btn-pause-all" class="btn btn-ghost btn-playlist-icon" type="button" title="Pausar / Retomar reprodução atual" aria-label="Pausar ou retomar">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="6" y="4" width="4" height="16"></rect>
+          <rect x="14" y="4" width="4" height="16"></rect>
+        </svg>
+      </button>
+      <button id="btn-stop-all" class="btn btn-ghost btn-playlist-icon btn-transport-stop" type="button" title="Parar tudo (Esc)" aria-label="Parar tudo">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+          <rect x="5" y="5" width="14" height="14" rx="2"></rect>
+        </svg>
+      </button>
       <button id="btn-next-track" class="btn btn-ghost btn-playlist-icon" type="button" title="Próxima música" aria-label="Próxima música">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <polygon points="5 4 15 12 5 20 5 4"></polygon>
           <line x1="19" y1="5" x2="19" y2="19"></line>
         </svg>
       </button>
+      <span class="transport-divider" aria-hidden="true"></span>
       <button id="btn-play-order" class="btn btn-accent btn-playlist-icon" type="button" title="Tocar na ordem personalizada" aria-label="Tocar na ordem personalizada">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <line x1="10" y1="6" x2="21" y2="6"></line>
@@ -85,28 +97,18 @@
 
     <div class="master-controls">
       <div class="volume-stack">
-        <label class="volume-control" for="master-volume">
-          <span>Volume</span>
+        <label class="volume-control" for="master-volume" title="Volume principal">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          </svg>
           <input id="master-volume" type="range" min="0" max="100" value="100" />
           <span id="master-volume-value" class="value-label">100%</span>
         </label>
         <div id="vu-meter" class="vu-meter" aria-hidden="true"></div>
       </div>
 
-      <label class="fade-control" for="fade-select">
-        <span>Fade</span>
-        <select id="fade-select">
-          <option value="0">0 s</option>
-          <option value="1">1 s</option>
-          <option value="2" selected>2 s</option>
-          <option value="3">3 s</option>
-          <option value="5">5 s</option>
-        </select>
-      </label>
-
-      <button id="btn-stop-all" class="btn btn-danger" type="button" title="Parar tudo (Esc)">
-        STOP ALL
-      </button>
+      <span class="transport-divider" aria-hidden="true"></span>
 
       <button id="btn-settings" class="btn btn-icon" type="button" title="Configurações" aria-label="Abrir configurações">
         ⚙
@@ -117,14 +119,24 @@
   <nav class="tabs-bar" aria-label="Abas de áudio">
     <div id="tabs-list" class="tabs-list"></div>
     <div class="tabs-right">
-      <input id="grid-search-input" class="grid-search-input" type="search" placeholder="Buscar na aba..." title="Filtrar quadrados pelo nome da música ou artista" aria-label="Buscar música na aba" />
+      <input id="grid-search-input" class="grid-search-input" type="search" placeholder="Buscar" title="Filtrar quadrados pelo nome da música ou artista" aria-label="Buscar música na aba" />
       <select id="saved-playlists-select" class="saved-playlists-select" title="Carregar playlist salva na lista rápida" aria-label="Playlists salvas">
         <option value="">Músicas</option>
       </select>
+      <button id="btn-delete-profile" class="btn btn-ghost btn-sm backup-btn btn-delete-profile" type="button" title="Excluir playlist selecionada da lista rápida" aria-label="Excluir playlist salva" disabled>
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 6h18"></path>
+          <path d="M8 6V4h8v2"></path>
+          <path d="M19 6l-1 14H6L5 6"></path>
+        </svg>
+      </button>
+      <button id="btn-new-playlist" class="btn btn-ghost btn-sm backup-btn" type="button" title="Nova playlist (limpa a grade atual para começar do zero)" aria-label="Nova playlist">
+        + Nova
+      </button>
       <button id="btn-save-profile" class="btn btn-ghost btn-sm backup-btn" type="button" title="Salvar playlist atual na lista rápida" aria-label="Salvar playlist atual na lista rápida">
         ★
       </button>
-      <button id="btn-backup-save" class="btn btn-ghost btn-sm backup-btn" type="button" title="Salvar backup desta playlist" aria-label="Salvar backup desta playlist">
+      <button id="btn-backup-save" class="btn btn-ghost btn-sm backup-btn" type="button" title="Salvar alterações (clique direito: Salvar como...)" aria-label="Salvar playlist">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
           <polyline points="17 21 17 13 7 13 7 21"></polyline>
@@ -139,6 +151,9 @@
       <button id="btn-grid-size" class="btn btn-ghost btn-sm grid-size-btn" type="button" title="Duplicar ou reduzir quantidade de quadrados na tela (35 / 70)">
         ⊞ 35
       </button>
+      <button id="btn-live-lock" class="btn btn-ghost btn-sm live-lock-btn" type="button" title="Modo Bloqueio ao Vivo: impede arrastar, editar ou remover quadrados por acidente" aria-pressed="false" aria-label="Modo Bloqueio ao Vivo">
+        🔓
+      </button>
     </div>
   </nav>
 
@@ -152,9 +167,13 @@
     <div id="playback-status" class="status-left">
       Pronto • Clique em um quadrado vazio para escolher uma música do computador
     </div>
-    <div id="connection-status-wrap" class="status-right">
-      <span class="status-dot" aria-hidden="true"></span>
-      <span id="connection-status">Online</span>
+    <div class="status-meta">
+      <span class="status-credit">Desenvolvido por Robson Medeiros Gomes &bull; 2026</span>
+      <span id="live-clock" class="live-clock" title="Horário atual">00:00:00</span>
+      <div id="connection-status-wrap" class="status-right">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="connection-status">Online</span>
+      </div>
     </div>
   </footer>
 
@@ -298,6 +317,19 @@
 
           <section class="settings-card">
             <h2>Transições e Pontos Cue</h2>
+            <label class="switch-row" for="fade-select">
+              <div>
+                <strong>Duração padrão do Fade Out</strong>
+                <small>Tempo de redução suave ao clicar em ↘ ou trocar de faixa no modo faixa única.</small>
+              </div>
+              <select id="fade-select">
+                <option value="0">0 s</option>
+                <option value="1">1 s</option>
+                <option value="2" selected>2 s</option>
+                <option value="3">3 s</option>
+                <option value="5">5 s</option>
+              </select>
+            </label>
             <label class="switch-row">
               <div>
                 <strong>Crossfade entre faixas nas filas</strong>
@@ -335,6 +367,15 @@
                 <option value="default">Padrão do sistema</option>
               </select>
               <button id="btn-test-output" type="button" class="btn btn-ghost">Testar saída</button>
+            </div>
+            <div class="form-group">
+              <label for="pfl-output-select">Saída de Pré-escuta (Fone / PFL)</label>
+              <div class="output-row">
+                <select id="pfl-output-select" aria-label="Dispositivo de saída para pré-escuta no fone">
+                  <option value="default">Padrão do sistema</option>
+                </select>
+                <button id="btn-test-pfl" type="button" class="btn btn-ghost">Testar fone</button>
+              </div>
             </div>
             <label class="switch-row">
               <div>
@@ -505,6 +546,31 @@
           <button type="button" class="btn btn-ghost" data-close-dialog="pad-dialog">Cancelar</button>
           <button type="submit" class="btn btn-primary">Salvar</button>
         </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal Salvar Como -->
+  <dialog id="save-as-dialog" closedby="any" aria-labelledby="save-as-title">
+    <div class="modal-header">
+      <h1 id="save-as-title">Salvar Playlist Como</h1>
+      <button type="button" class="btn-close" data-close-dialog="save-as-dialog" aria-label="Fechar">✕</button>
+    </div>
+    <form id="save-as-form" class="modal-body">
+      <div class="form-group">
+        <label for="save-as-name-input">Nome da playlist</label>
+        <input id="save-as-name-input" type="text" maxlength="40" placeholder="Ex: Minhas Preferidas" required autofocus />
+      </div>
+      <label class="switch-row">
+        <div>
+          <strong>Salvar arquivo de backup (.json)</strong>
+          <small>Além de salvar na lista rápida, exporta o arquivo na pasta Documentos\SoundGrid.</small>
+        </div>
+        <input id="save-as-export-file" type="checkbox" class="switch-input" checked />
+      </label>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close-dialog="save-as-dialog">Cancelar</button>
+        <button type="submit" class="btn btn-primary">Salvar como</button>
       </div>
     </form>
   </dialog>

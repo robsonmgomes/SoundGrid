@@ -8,7 +8,7 @@ O **SoundGrid** é uma aplicação desktop construída com **Electron** (`contex
 | :--- | :--- | :--- |
 | **Main Process** | [src/main/main.js](src/main/main.js) | Janela principal maximizada, persistência atômica de configuração, diálogos nativos, servidor HTTP local para bridge do YouTube (`127.0.0.1`), exportação/importação `.json` e `.zip`, relocalização de pastas e `autoUpdater`. |
 | **Preload** | [src/main/preload.js](src/main/preload.js) | Expõe a API segura `window.padApi` via `contextBridge` (incluindo `webUtils.getPathForFile` para *drag-and-drop*). |
-| **Renderer** | [src/renderer/index.html](src/renderer/index.html), [src/renderer/styles.css](src/renderer/styles.css), [src/renderer/app.js](src/renderer/app.js) | Interface em grade dinâmica (`7×5` / `10×7`), pipeline Web Audio (Gain, Limiter, EQ 3 bandas, Analyser/VU), player YouTube via `postMessage`, filas, temas e MIDI. |
+| **Renderer** | [src/renderer/index.html](src/renderer/index.html), [src/renderer/styles.css](src/renderer/styles.css), [src/renderer/app.js](src/renderer/app.js) | Interface minimalista em grade dinâmica (`7×5` / `10×7`), pipeline Web Audio (Gain, Limiter, EQ 3 bandas, Analyser/VU 32 LEDs), pré-escuta PFL, Live Lock, player YouTube via `postMessage`, filas, temas e MIDI. |
 | **Assets & CI** | [src/assets/icon.ico](src/assets/icon.ico), [.github/workflows/release.yml](.github/workflows/release.yml) | Ícone multi-resolução e workflow de build/release automático no GitHub Actions. |
 
 ---
@@ -64,6 +64,9 @@ Como o renderer roda em `file://`, a YouTube IFrame API rejeitaria a origem (`er
 - **Controladora MIDI (Web MIDI API, quando ativada em Configurações):**
   - `Note On` a partir da nota `36` (`C2`): dispara/para o pad correspondente (`nota - 36`).
   - `Control Change` `CC 7` (ou `CC 1`): ajusta o volume master (`0..127` → `0%..100%`).
+- **Modo Bloqueio ao Vivo (`🔓 / 🔒`):** impede arrastar, editar (`✎`), excluir (`✕`), limpar ordem e criar nova playlist durante apresentações.
+- **Pré-escuta no fone (PFL):** permite ouvir faixas locais em uma segunda saída de áudio configurada em **Configurações → Áudio e Efeitos** via ícone `🎧` ou `Alt + Clique`.
+- **Salvar vs Salvar Como:** clique esquerdo no disquete salva silenciosamente em `Documentos\SoundGrid\<Nome>.json` + lista rápida; clique direito abre o modal **Salvar Playlist Como**.
 - **Teclas de mídia do teclado:** `Next`, `Previous` e `Stop` integradas via `navigator.mediaSession`.
 
 ---

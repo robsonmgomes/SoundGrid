@@ -38,6 +38,7 @@ function createDefaultConfig() {
     normalizeAudio: false,
     keyboardShortcuts: true,
     midiEnabled: false,
+    liveLock: false,
     crossfadeEnabled: false,
     crossfadeSeconds: 3,
     cuePointsEnabled: true,
@@ -48,6 +49,7 @@ function createDefaultConfig() {
     eqMid: 0,
     eqTreble: 0,
     outputDeviceId: 'default',
+    pflDeviceId: 'default',
     tabs
   };
 }
@@ -171,27 +173,67 @@ function parsePlaylistBackupContent(content, fallbackName) {
 }
 
 function listSavedPlaylists() {
-  const dir = getPlaylistsDir();
-  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
-  const items = [];
-  for (const file of files) {
+  const dirs = [getPlaylistsDir(), getDocumentsBackupDir()];
+  const byId = new Map();
+
+  for (const dir of dirs) {
+    let files = [];
     try {
-      const fullPath = path.join(dir, file);
-      const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
-      if (!parsed || !Array.isArray(parsed.pads)) continue;
-      const id = path.basename(file, '.json');
-      const count = parsed.pads.filter(Boolean).length;
-      items.push({
-        id,
-        playlistName: String(parsed.playlistName || id).slice(0, 40),
-        count,
-        exportedAt: parsed.exportedAt || ''
-      });
+      files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
     } catch {
-      // Skip malformed playlist files
+      continue;
+    }
+    for (const file of files) {
+      try {
+        const fullPath = path.join(dir, file);
+        const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+        if (!parsed || !Array.isArray(parsed.pads)) continue;
+        const rawName = String(parsed.playlistName || path.basename(file, '.json')).trim().slice(0, 40);
+        const id = slugifyPlaylistId(rawName || path.basename(file, '.json'));
+        const count = parsed.pads.filter(Boolean).length;
+        // Prefer Documents\SoundGrid entry if present, or keep latest
+        if (!byId.has(id) || dir === getDocumentsBackupDir()) {
+          byId.set(id, {
+            id,
+            playlistName: rawName,
+            count,
+            exportedAt: parsed.exportedAt || ''
+          });
+        }
+      } catch {
+        // Skip malformed playlist files
+      }
     }
   }
-  return items.sort((a, b) => a.playlistName.localeCompare(b.playlistName, 'pt-BR'));
+
+  return Array.from(byId.values()).sort((a, b) => a.playlistName.localeCompare(b.playlistName, 'pt-BR'));
+}
+
+function findSavedPlaylistFile(id) {
+  const safeId = slugifyPlaylistId(id);
+  const candidates = [
+    path.join(getDocumentsBackupDir(), `${safeId}.json`),
+    path.join(getPlaylistsDir(), `${safeId}.json`)
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+
+  // Fallback: match by slugified playlistName/filename in both folders
+  for (const dir of [getDocumentsBackupDir(), getPlaylistsDir()]) {
+    try {
+      const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
+      for (const file of files) {
+        const fullPath = path.join(dir, file);
+        const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+        const nameSlug = slugifyPlaylistId(parsed?.playlistName || path.basename(file, '.json'));
+        if (nameSlug === safeId) return fullPath;
+      }
+    } catch {
+      // Ignore folder read errors
+    }
+  }
+  return null;
 }
 
 function runPowerShell(script) {
@@ -244,6 +286,9 @@ function normalizeConfig(raw) {
     normalizeAudio: Boolean(raw?.normalizeAudio),
     keyboardShortcuts: raw?.keyboardShortcuts === undefined ? true : Boolean(raw.keyboardShortcuts),
     midiEnabled: Boolean(raw?.midiEnabled),
+    liveLock: Boolean(raw?.liveLock),
+    outputDeviceId: typeof raw?.outputDeviceId === 'string' && raw.outputDeviceId ? raw.outputDeviceId : 'default',
+    pflDeviceId: typeof raw?.pflDeviceId === 'string' && raw.pflDeviceId ? raw.pflDeviceId : 'default',
     crossfadeEnabled: Boolean(raw?.crossfadeEnabled),
     crossfadeSeconds: [1, 2, 3, 5].includes(Number(raw?.crossfadeSeconds)) ? Number(raw.crossfadeSeconds) : 3,
     cuePointsEnabled: raw?.cuePointsEnabled === undefined ? true : Boolean(raw.cuePointsEnabled),
@@ -448,6 +493,12 @@ const YT_HOST_HTML = `<!DOCTYPE html>
         if (entry?.yt && typeof entry.yt.seekTo === 'function') {
           entry.yt.seekTo(Number(data.seconds) || 0, true);
         }
+      } else if (data.cmd === 'pause') {
+        const entry = players.get(data.playerId);
+        entry?.yt?.pauseVideo?.();
+      } else if (data.cmd === 'resume') {
+        const entry = players.get(data.playerId);
+        entry?.yt?.playVideo?.();
       } else if (data.cmd === 'stop') {
         destroyPlayer(data.playerId);
       }
@@ -609,17 +660,26 @@ app.whenReady().then(async () => {
     const safePlaylistName = rawName.replace(/[<>:"/\\|?*]+/g, '').trim();
     const defaultName = safePlaylistName ? `${safePlaylistName}.json` : `SoundGrid - ${tabLabel}.json`;
     const backupDir = getDocumentsBackupDir();
-    const result = await dialog.showSaveDialog(mainWindow, {
-      title: 'Salvar backup da playlist',
-      defaultPath: path.join(backupDir, defaultName),
-      filters: [{ name: 'Playlist SoundGrid (*.json)', extensions: ['json'] }]
-    });
-    if (result.canceled || !result.filePath) return { canceled: true };
 
-    const fallbackName = path.basename(result.filePath, path.extname(result.filePath));
+    let targetPath = typeof payload?.targetPath === 'string' && payload.targetPath.trim() ? payload.targetPath.trim() : '';
+    if (!targetPath) {
+      if (payload?.silent) {
+        targetPath = path.join(backupDir, defaultName);
+      } else {
+        const result = await dialog.showSaveDialog(mainWindow, {
+          title: 'Salvar backup da playlist',
+          defaultPath: path.join(backupDir, defaultName),
+          filters: [{ name: 'Playlist SoundGrid (*.json)', extensions: ['json'] }]
+        });
+        if (result.canceled || !result.filePath) return { canceled: true };
+        targetPath = result.filePath;
+      }
+    }
+
+    const fallbackName = path.basename(targetPath, path.extname(targetPath));
     const backup = buildPlaylistBackupObject(payload, fallbackName);
-    fs.writeFileSync(result.filePath, JSON.stringify(backup, null, 2), 'utf8');
-    return { canceled: false, filePath: result.filePath };
+    fs.writeFileSync(targetPath, JSON.stringify(backup, null, 2), 'utf8');
+    return { canceled: false, filePath: targetPath };
   });
 
   ipcMain.handle('playlist:import', async () => {
@@ -773,14 +833,19 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('playlists:load-named', (_event, id) => {
-    const safeId = slugifyPlaylistId(id);
-    const filePath = path.join(getPlaylistsDir(), `${safeId}.json`);
-    if (!fs.existsSync(filePath)) {
+    const filePath = findSavedPlaylistFile(id);
+    if (!filePath || !fs.existsSync(filePath)) {
       return { error: 'Playlist salva não encontrada.' };
     }
     try {
       const content = fs.readFileSync(filePath, 'utf8');
-      return parsePlaylistBackupContent(content, safeId);
+      const parsed = parsePlaylistBackupContent(content, path.basename(filePath, '.json'));
+      if (parsed.error) return parsed;
+      const docDir = getDocumentsBackupDir();
+      return {
+        ...parsed,
+        filePath: filePath.startsWith(docDir) ? filePath : ''
+      };
     } catch {
       return { error: 'Não foi possível carregar a playlist salva.' };
     }
@@ -788,8 +853,22 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('playlists:delete-named', (_event, id) => {
     const safeId = slugifyPlaylistId(id);
-    const filePath = path.join(getPlaylistsDir(), `${safeId}.json`);
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    for (const dir of [getPlaylistsDir(), getDocumentsBackupDir()]) {
+      try {
+        const direct = path.join(dir, `${safeId}.json`);
+        if (fs.existsSync(direct)) fs.unlinkSync(direct);
+        const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
+        for (const file of files) {
+          const fullPath = path.join(dir, file);
+          const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+          if (slugifyPlaylistId(parsed?.playlistName || path.basename(file, '.json')) === safeId) {
+            fs.unlinkSync(fullPath);
+          }
+        }
+      } catch {
+        // Ignore delete errors
+      }
+    }
     return { list: listSavedPlaylists() };
   });
 

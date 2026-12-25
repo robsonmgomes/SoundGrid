@@ -1,6 +1,6 @@
 # Status Atual do Projeto — SoundGrid
 
-**Versão:** `1.0.0`  
+**Versão:** `1.1.0`  
 **Stack:** Electron `^35.1.5` • `electron-builder` `^26.0.12` • `electron-updater` • HTML/CSS/JS puro  
 **Diretório:** `G:\SoundGrid`  
 **Repositório:** `https://github.com/robsonmgomes/SoundGrid`
@@ -42,6 +42,13 @@
 - [x] **Temas visuais** (*Escuro Clássico*, *Azul Estúdio*, *Alto Contraste*).
 - [x] **Suporte a controladora MIDI** (notas `C2+` e `CC7`) e teclas físicas de mídia.
 - [x] **Auto-Updater** via `electron-updater` + workflow `.github/workflows/release.yml` para build/publicação automática no GitHub Releases.
+
+### Refinamentos de Interface & Operação ao Vivo (v1.1.0)
+- [x] Visual minimalista na barra superior (`STOP` ao lado do `Pause`, `Fade` em Configurações, volume `280px` + VU digital de **32 LEDs**).
+- [x] Botão `+ Nova` (limpa grade em 1 clique), botão excluir playlist (`🗑`), lista rápida integrada com `Documentos\SoundGrid` e nomes em maiúsculas.
+- [x] **Salvar silencioso** (clique esquerdo) e **Salvar Como** com modal (clique direito no disquete).
+- [x] **Modo Bloqueio ao Vivo** (`🔓 / 🔒`), **Pausa/Retomar** (`⏸`), indicador de **Já Tocada** (`✓`) e **Pré-escuta no fone (PFL)** (`🎧` / `Alt + Clique`).
+- [x] Relógio em tempo real no rodapé, barra de progresso ao exportar `.zip` e seção **Como Usar** em Configurações.
 
 ## Limitações Conhecidas
 

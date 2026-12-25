@@ -134,10 +134,32 @@ body {
 
 .playlist-controls {
   justify-self: center;
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 3px 4px;
+  gap: 3px;
+}
+
+.transport-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--border-subtle);
+  margin: 0 3px;
 }
 
 .master-controls {
   justify-self: end;
+  gap: 12px;
+}
+
+.btn-transport-stop {
+  color: #f87171;
+}
+
+.btn-transport-stop:hover {
+  background: rgba(220, 38, 38, 0.25);
+  color: #fca5a5;
 }
 
 .volume-stack {
@@ -148,9 +170,9 @@ body {
 
 .vu-meter {
   display: grid;
-  grid-template-columns: repeat(16, 1fr);
-  gap: 3px;
-  padding-left: 48px;
+  grid-template-columns: repeat(32, 1fr);
+  gap: 2px;
+  padding-left: 21px;
   padding-right: 42px;
 }
 
@@ -186,7 +208,7 @@ body {
 }
 
 .volume-control input[type="range"] {
-  width: 170px;
+  width: 280px;
   accent-color: var(--accent-amber);
   cursor: pointer;
 }
@@ -236,14 +258,35 @@ select {
 
 .btn-playlist-icon {
   position: relative;
-  width: 38px;
-  height: 34px;
+  width: 34px;
+  height: 30px;
   padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
-  transition: border-radius 0.2s, background 0.15s, border-color 0.15s, box-shadow 0.2s;
+  border-radius: 7px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-muted);
+  transition: border-radius 0.2s, background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.2s;
+}
+
+.btn-playlist-icon:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-main);
+}
+
+.btn-playlist-icon.btn-primary:not(.is-active):not(.is-continuous),
+.btn-playlist-icon.btn-accent:not(.is-active) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-main);
+}
+
+.btn-playlist-icon.is-paused {
+  background: rgba(226, 160, 27, 0.2);
+  border-color: var(--accent-amber);
+  color: var(--accent-amber);
 }
 
 .btn-playlist-icon .is-hidden {
@@ -294,6 +337,16 @@ select {
   opacity: 1;
 }
 
+.btn-delete-profile:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.btn-delete-profile:not(:disabled):hover {
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.55);
+}
+
 .grid-search-input {
   width: 145px;
   background: var(--bg-app);
@@ -313,6 +366,7 @@ select {
   max-width: 155px;
   padding: 4px 6px;
   font-size: 11px;
+  text-transform: uppercase;
 }
 
 .playlist-name-input {
@@ -577,14 +631,17 @@ select {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 6px;
+  min-width: 0;
   z-index: 2;
 }
 
 .pad-num-group {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 
 .pad-num {
@@ -613,25 +670,85 @@ select {
 .pad-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+  flex-shrink: 0;
+  margin-right: 2px;
 }
 
 .pad-mini-btn {
   border: none;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(0, 0, 0, 0.5);
   color: #fff;
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   border-radius: 4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: 10px;
   cursor: pointer;
 }
 
 .pad-mini-btn:hover {
   background: rgba(0, 0, 0, 0.75);
+}
+
+.live-lock-btn.is-locked {
+  background: rgba(220, 38, 38, 0.2);
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #fca5a5;
+}
+
+.pad-hover-btn {
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.pad:hover .pad-hover-btn,
+.pad:focus-within .pad-hover-btn,
+.pad-pfl-btn.is-pfl-active {
+  opacity: 1;
+}
+
+.pad-pfl-btn.is-pfl-active {
+  background: #0284c7;
+  color: #fff;
+}
+
+.pad.is-paused {
+  border-color: var(--accent-amber);
+  box-shadow: 0 0 0 2px rgba(226, 160, 27, 0.35);
+}
+
+.pad-played-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: #86efac;
+  opacity: 0.85;
+}
+
+body.is-live-locked .pad-edit-btn,
+body.is-live-locked .pad-remove-btn {
+  display: none;
+}
+
+.status-meta {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.status-credit {
+  font-size: 11px;
+  color: rgba(154, 163, 178, 0.55);
+  white-space: nowrap;
+}
+
+.live-clock {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  font-weight: 600;
+  letter-spacing: 0.4px;
 }
 
 .pad-edit-btn {
@@ -640,7 +757,65 @@ select {
 }
 
 .pad:hover .pad-edit-btn,
-.pad:focus-within .pad-edit-btn {
+.pad:focus-within .live-lock-btn.is-locked {
+  background: rgba(220, 38, 38, 0.2);
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #fca5a5;
+}
+
+.pad-hover-btn {
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.pad:hover .pad-hover-btn,
+.pad:focus-within .pad-hover-btn,
+.pad-pfl-btn.is-pfl-active {
+  opacity: 1;
+}
+
+.pad-pfl-btn.is-pfl-active {
+  background: #0284c7;
+  color: #fff;
+}
+
+.pad.is-paused {
+  border-color: var(--accent-amber);
+  box-shadow: 0 0 0 2px rgba(226, 160, 27, 0.35);
+}
+
+.pad-played-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: #86efac;
+  opacity: 0.85;
+}
+
+body.is-live-locked .pad-edit-btn,
+body.is-live-locked .pad-remove-btn {
+  display: none;
+}
+
+.status-meta {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.status-credit {
+  font-size: 11px;
+  color: rgba(154, 163, 178, 0.55);
+  white-space: nowrap;
+}
+
+.live-clock {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  font-weight: 600;
+  letter-spacing: 0.4px;
+}
+
+.pad-edit-btn {
   opacity: 1;
 }
 
