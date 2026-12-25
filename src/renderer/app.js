@@ -8,6 +8,11 @@ const TAB_CATALOG = [
 
 const MAX_PAD_COUNT = 70;
 const DEFAULT_PAD_COUNT = 35;
+const PAD_SHORTCUT_KEYS = [
+  '1', '2', '3', '4', '5', '6', '7', '8', '9', '0',
+  'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P',
+  'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'
+];
 
 const COLOR_PRESETS = [
   '#ef4444', '#dc2626', '#b91c1c', '#f97316', '#ea580c', '#c2410c',
@@ -55,6 +60,9 @@ const ytPlayersById = new Map(); // playerId -> playerEntry
 const tabsListEl = document.getElementById('tabs-list');
 const padGridEl = document.getElementById('pad-grid');
 const playlistNameInput = document.getElementById('playlist-name-input');
+const gridSearchInput = document.getElementById('grid-search-input');
+const savedPlaylistsSelect = document.getElementById('saved-playlists-select');
+const btnSaveProfile = document.getElementById('btn-save-profile');
 const btnGridSize = document.getElementById('btn-grid-size');
 const ytPlayersHostEl = document.getElementById('yt-players-host');
 const orderCountEl = document.getElementById('order-count');
@@ -66,7 +74,11 @@ const masterVolumeValueEl = document.getElementById('master-volume-value');
 const vuMeterEl = document.getElementById('vu-meter');
 const fadeSelectEl = document.getElementById('fade-select');
 
+const btnPrevTrack = document.getElementById('btn-prev-track');
 const btnPlayAll = document.getElementById('btn-play-all');
+const iconPlayNormal = document.getElementById('icon-play-normal');
+const iconPlayContinuous = document.getElementById('icon-play-continuous');
+const btnNextTrack = document.getElementById('btn-next-track');
 const btnPlayOrder = document.getElementById('btn-play-order');
 const btnPlayShuffle = document.getElementById('btn-play-shuffle');
 const btnRepeat = document.getElementById('btn-repeat');
@@ -80,6 +92,35 @@ const settingsDialog = document.getElementById('settings-dialog');
 const tabsTogglesEl = document.getElementById('tabs-toggles');
 const singleTrackCheckbox = document.getElementById('setting-single-track');
 const normalizeAudioCheckbox = document.getElementById('setting-normalize-audio');
+const keyboardShortcutsCheckbox = document.getElementById('setting-keyboard-shortcuts');
+const midiEnabledCheckbox = document.getElementById('setting-midi-enabled');
+const midiStatusEl = document.getElementById('midi-status');
+const themeSelect = document.getElementById('setting-theme');
+const btnRelocateFolder = document.getElementById('btn-relocate-folder');
+const btnExportZip = document.getElementById('btn-export-zip');
+const exportZipStatusEl = document.getElementById('export-zip-status');
+const exportZipBarEl = document.getElementById('export-zip-bar');
+const exportZipTextEl = document.getElementById('export-zip-text');
+const appVersionLabelEl = document.getElementById('app-version-label');
+const btnCheckUpdates = document.getElementById('btn-check-updates');
+const btnInstallUpdate = document.getElementById('btn-install-update');
+const updaterStatusBoxEl = document.getElementById('updater-status-box');
+const updaterProgressBarEl = document.getElementById('updater-progress-bar');
+const updaterStatusTextEl = document.getElementById('updater-status-text');
+const crossfadeCheckbox = document.getElementById('setting-crossfade');
+const crossfadeSecondsSelect = document.getElementById('setting-crossfade-seconds');
+const cuePointsCheckbox = document.getElementById('setting-cue-points');
+const duckingCheckbox = document.getElementById('setting-ducking');
+const duckingPercentSelect = document.getElementById('setting-ducking-percent');
+const eqEnabledCheckbox = document.getElementById('setting-eq-enabled');
+const eqControlsEl = document.getElementById('eq-controls');
+const eqBassInput = document.getElementById('setting-eq-bass');
+const eqMidInput = document.getElementById('setting-eq-mid');
+const eqTrebleInput = document.getElementById('setting-eq-treble');
+const eqBassValEl = document.getElementById('eq-bass-val');
+const eqMidValEl = document.getElementById('eq-mid-val');
+const eqTrebleValEl = document.getElementById('eq-treble-val');
+const btnEqReset = document.getElementById('btn-eq-reset');
 const boldFocusSelect = document.getElementById('setting-bold-focus');
 const randomColorsCheckbox = document.getElementById('setting-random-colors');
 const btnRandomizeColors = document.getElementById('btn-randomize-colors');
@@ -101,6 +142,9 @@ const btnClearColor = document.getElementById('btn-clear-color');
 const padVolumeInput = document.getElementById('pad-volume-input');
 const padVolumeValueEl = document.getElementById('pad-volume-value');
 const padLoopInput = document.getElementById('pad-loop-input');
+const padCueGroupEl = document.getElementById('pad-cue-group');
+const padCueInInput = document.getElementById('pad-cue-in-input');
+const padCueOutInput = document.getElementById('pad-cue-out-input');
 const btnPadRemove = document.getElementById('btn-pad-remove');
 const toastContainerEl = document.getElementById('toast-container');
 
@@ -316,10 +360,37 @@ window.addEventListener('message', (event) => {
     if (config.activeTab === tabId) {
       updatePlayingCardProgress(index, playerEntry.duration, playerEntry.currentTime);
     }
+    const cueOut = config.cuePointsEnabled !== false ? Number(padData?.cueOut || 0) : 0;
+    const cueIn = config.cuePointsEnabled !== false ? Number(padData?.cueIn || 0) : 0;
+    if (cueOut > 0 && playerEntry.currentTime >= cueOut) {
+      if (!fromQueue && padData?.loop) {
+        ytBridgeFrame?.contentWindow?.postMessage({ cmd: 'seekTo', playerId: data.playerId, seconds: cueIn }, '*');
+      } else {
+        releasePlayer(playerEntry);
+        activePlayers.delete(key);
+        if (fromQueue && queueState.mode && queueState.tabId === tabId) {
+          advanceQueue();
+        } else {
+          renderGrid();
+          updateStatusBar();
+        }
+      }
+      return;
+    }
+    if (fromQueue && config.crossfadeEnabled && queueState.mode && queueState.tabId === tabId && !playerEntry.crossfadeTriggered) {
+      const effectiveEnd = cueOut > 0 ? Math.min(playerEntry.duration, cueOut) : playerEntry.duration;
+      const cfSec = Number(config.crossfadeSeconds || 3);
+      if (effectiveEnd > cfSec + 0.5 && (effectiveEnd - playerEntry.currentTime) <= cfSec) {
+        playerEntry.crossfadeTriggered = true;
+        fadeOutPad(tabId, index, false, cfSec);
+        advanceQueue();
+      }
+    }
   } else if (data.type === 'yt-ended') {
     ytPlayersById.delete(data.playerId);
     activePlayers.delete(key);
-    if (fromQueue && queueState.mode && queueState.tabId === tabId) {
+    refreshDuckingVolumes();
+    if (fromQueue && queueState.mode && queueState.tabId === tabId && !playerEntry.crossfadeTriggered) {
       advanceQueue();
     } else {
       renderGrid();
@@ -328,6 +399,7 @@ window.addEventListener('message', (event) => {
   } else if (data.type === 'yt-error') {
     ytPlayersById.delete(data.playerId);
     activePlayers.delete(key);
+    refreshDuckingVolumes();
     console.error('Erro YouTube IFrame:', data.code, padData?.youtubeId);
     const reason =
       data.code === 101 || data.code === 150
@@ -350,6 +422,9 @@ function getVisiblePadCount() {
 let sharedAudioCtx = null;
 let sharedAnalyser = null;
 let sharedLimiter = null;
+let eqBassFilter = null;
+let eqMidFilter = null;
+let eqTrebleFilter = null;
 let vuDataArray = null;
 const vuLeds = [];
 let vuDisplayLevel = 0;
@@ -430,18 +505,70 @@ async function ensureSharedAudioGraph() {
     sharedLimiter.attack.value = 0.003;
     sharedLimiter.release.value = 0.15;
 
+    eqBassFilter = sharedAudioCtx.createBiquadFilter();
+    eqBassFilter.type = 'lowshelf';
+    eqBassFilter.frequency.value = 250;
+
+    eqMidFilter = sharedAudioCtx.createBiquadFilter();
+    eqMidFilter.type = 'peaking';
+    eqMidFilter.frequency.value = 1000;
+    eqMidFilter.Q.value = 1;
+
+    eqTrebleFilter = sharedAudioCtx.createBiquadFilter();
+    eqTrebleFilter.type = 'highshelf';
+    eqTrebleFilter.frequency.value = 4000;
+
     sharedAnalyser = sharedAudioCtx.createAnalyser();
     sharedAnalyser.fftSize = 256;
     vuDataArray = new Uint8Array(sharedAnalyser.frequencyBinCount);
 
-    sharedLimiter.connect(sharedAnalyser);
+    sharedLimiter.connect(eqBassFilter);
+    eqBassFilter.connect(eqMidFilter);
+    eqMidFilter.connect(eqTrebleFilter);
+    eqTrebleFilter.connect(sharedAnalyser);
     sharedAnalyser.connect(sharedAudioCtx.destination);
+    applyEqSettings();
   }
   if (sharedAudioCtx.state === 'suspended') {
     await sharedAudioCtx.resume();
   }
   if (config.outputDeviceId && config.outputDeviceId !== 'default' && typeof sharedAudioCtx.setSinkId === 'function') {
     await sharedAudioCtx.setSinkId(config.outputDeviceId);
+  }
+}
+
+function applyEqSettings() {
+  if (!eqBassFilter || !eqMidFilter || !eqTrebleFilter || !config) return;
+  const active = Boolean(config.eqEnabled);
+  eqBassFilter.gain.value = active ? Number(config.eqBass || 0) : 0;
+  eqMidFilter.gain.value = active ? Number(config.eqMid || 0) : 0;
+  eqTrebleFilter.gain.value = active ? Number(config.eqTreble || 0) : 0;
+}
+
+function isDuckingSourceTab(tabId) {
+  return tabId === 'sfx' || tabId === 'fx' || tabId === 'vinhetas';
+}
+
+function isDuckableTargetTab(tabId) {
+  return tabId === 'musicas' || tabId === 'trilhas';
+}
+
+function getDuckMultiplierForTab(tabId) {
+  if (!config?.duckingEnabled || !isDuckableTargetTab(tabId)) return 1;
+  for (const [, p] of activePlayers.entries()) {
+    if (!p.stopped && isDuckingSourceTab(p.tabId)) {
+      return Math.max(0.1, Math.min(1, (config.duckingPercent || 35) / 100));
+    }
+  }
+  return 1;
+}
+
+function refreshDuckingVolumes() {
+  for (const [, p] of activePlayers.entries()) {
+    if (!p.stopped && isDuckableTargetTab(p.tabId)) {
+      const base = p.type === 'youtube' ? (p.baseVolume ?? p.currentVolume ?? 1) : (p.baseVolume ?? 1);
+      setPlayerVolume(p, base, true);
+    }
   }
 }
 
@@ -537,14 +664,181 @@ function seekPadToRatio(tabId, index, ratio) {
   }
 }
 
+function applyTheme(theme) {
+  document.body.dataset.theme = theme || 'dark';
+}
+
+let midiAccessRef = null;
+
+function handleMidiMessage(event) {
+  if (!config?.midiEnabled) return;
+  const [status, data1, data2] = event.data || [];
+  const cmd = status & 0xf0;
+
+  // Note On (velocity > 0): C2 (36) -> pad 0..visibleCount-1
+  if (cmd === 0x90 && data2 > 0) {
+    const idx = data1 - 36;
+    if (idx >= 0 && idx < getVisiblePadCount()) {
+      const tabId = config.activeTab;
+      if (!config.tabs[tabId]?.[idx]) return;
+      if (activePlayers.has(padKey(tabId, idx))) {
+        stopPad(tabId, idx, true);
+      } else if (queueState.continuous) {
+        startQueueFromPad(tabId, idx);
+      } else {
+        cancelQueue();
+        playPad(tabId, idx);
+      }
+    }
+    return;
+  }
+
+  // Control Change: CC7 (Volume) or CC1 (Mod) -> Master Volume
+  if (cmd === 0xb0 && (data1 === 7 || data1 === 1)) {
+    const pct = Math.round((data2 / 127) * 100);
+    masterVolumeEl.value = String(pct);
+    masterVolumeEl.dispatchEvent(new Event('input'));
+  }
+}
+
+function bindMidiInputs() {
+  if (!midiAccessRef) return;
+  const names = [];
+  for (const input of midiAccessRef.inputs.values()) {
+    input.onmidimessage = handleMidiMessage;
+    names.push(input.name || 'Dispositivo MIDI');
+  }
+  if (midiStatusEl) {
+    midiStatusEl.textContent = names.length > 0
+      ? `Conectado: ${names.join(', ')} (Notas C2+ disparam pads, CC7 ajusta volume).`
+      : 'Nenhum dispositivo MIDI detectado no momento (conecte via USB).';
+  }
+}
+
+async function syncMidiState() {
+  if (!config?.midiEnabled) {
+    if (midiAccessRef) {
+      for (const input of midiAccessRef.inputs.values()) {
+        input.onmidimessage = null;
+      }
+    }
+    if (midiStatusEl) {
+      midiStatusEl.textContent = 'Notas MIDI (C2+) disparam quadrados e CC7 controla o volume master.';
+    }
+    return;
+  }
+  if (!navigator.requestMIDIAccess) {
+    if (midiStatusEl) midiStatusEl.textContent = 'Web MIDI não disponível neste ambiente.';
+    return;
+  }
+  try {
+    if (!midiAccessRef) {
+      midiAccessRef = await navigator.requestMIDIAccess();
+      midiAccessRef.onstatechange = bindMidiInputs;
+    }
+    bindMidiInputs();
+  } catch {
+    if (midiStatusEl) midiStatusEl.textContent = 'Permissão ou acesso MIDI indisponível.';
+  }
+}
+
+function initMediaSessionKeys() {
+  if (!('mediaSession' in navigator)) return;
+  try {
+    navigator.mediaSession.setActionHandler('nexttrack', () => stepTrack(1));
+    navigator.mediaSession.setActionHandler('previoustrack', () => stepTrack(-1));
+    navigator.mediaSession.setActionHandler('stop', () => stopAll());
+  } catch {
+    // Ignore unsupported mediaSession actions
+  }
+}
+
 function updateGridSizeUI() {
   const count = getVisiblePadCount();
   btnGridSize.textContent = count === MAX_PAD_COUNT ? '⊞ 70 (10×7)' : '⊞ 35 (7×5)';
 }
 
+function getCurrentPlaylistDisplayName() {
+  const activeTab = config?.activeTab || 'musicas';
+  const custom = (config?.playlistNames?.[activeTab] || '').trim();
+  if (custom) return custom;
+  return TAB_CATALOG.find((t) => t.id === activeTab)?.label || 'Músicas';
+}
+
 function updatePlaylistNameUI() {
   if (!config) return;
   playlistNameInput.value = config.playlistNames?.[config.activeTab] || '';
+  const firstOpt = savedPlaylistsSelect?.querySelector('option[value=""]');
+  if (firstOpt) {
+    firstOpt.textContent = getCurrentPlaylistDisplayName();
+  }
+}
+
+async function refreshSavedPlaylistsSelect() {
+  try {
+    const list = await window.padApi.listSavedPlaylists();
+    const activeName = getCurrentPlaylistDisplayName();
+    savedPlaylistsSelect.innerHTML = '';
+
+    const currentOpt = document.createElement('option');
+    currentOpt.value = '';
+    currentOpt.textContent = activeName;
+    savedPlaylistsSelect.appendChild(currentOpt);
+
+    let matchedId = '';
+    for (const item of list) {
+      const opt = document.createElement('option');
+      opt.value = item.id;
+      opt.textContent = `${item.playlistName} (${item.count})`;
+      savedPlaylistsSelect.appendChild(opt);
+      if (item.playlistName.trim().toLowerCase() === activeName.toLowerCase()) {
+        matchedId = item.id;
+      }
+    }
+    savedPlaylistsSelect.value = matchedId;
+  } catch (err) {
+    console.warn('Erro ao listar playlists salvas:', err);
+  }
+}
+
+async function applyLoadedPlaylistToActiveTab(res) {
+  stopAll();
+  const tabId = config.activeTab;
+  config.tabs[tabId] = res.pads;
+  config.padCount = res.padCount;
+  if (!config.playlistNames) config.playlistNames = {};
+  config.playlistNames[tabId] = String(res.playlistName || '').trim();
+  customOrders.set(tabId, res.order || []);
+  await persistConfig();
+  updatePlaylistNameUI();
+  await refreshSavedPlaylistsSelect();
+  updateGridSizeUI();
+  updateOrderUI();
+  renderGrid();
+  updateStatusBar();
+
+  const total = res.pads.filter(Boolean).length;
+  const missingCount = res.pads.filter((p) => p && p.missing).length;
+  const label = res.playlistName ? `"${res.playlistName}"` : 'Playlist';
+  if (missingCount > 0) {
+    showToast(`${label} carregada (${total} músicas, ${missingCount} arquivo(s) não encontrado(s) no PC).`);
+  } else {
+    showToast(`${label} carregada com ${total} música(s)!`);
+  }
+}
+
+function getNextQueuePadIndex(tabId) {
+  if (!queueState.mode || queueState.tabId !== tabId || !Array.isArray(queueState.items) || queueState.items.length === 0) {
+    return -1;
+  }
+  const nextCursor = queueState.cursor + 1;
+  if (nextCursor < queueState.items.length) {
+    return queueState.items[nextCursor];
+  }
+  if ((queueState.repeat || queueState.continuous) && queueState.mode !== 'shuffle') {
+    return queueState.items[0];
+  }
+  return -1;
 }
 
 function getOrderList(tabId) {
@@ -616,6 +910,7 @@ function renderTabs() {
       config.activeTab = tab.id;
       await persistConfig();
       updatePlaylistNameUI();
+      await refreshSavedPlaylistsSelect();
       renderTabs();
       renderGrid();
       updateOrderUI();
@@ -632,6 +927,8 @@ function renderGrid() {
   const visibleCount = getVisiblePadCount();
   const cols = visibleCount === MAX_PAD_COUNT ? 10 : 7;
   const rows = visibleCount === MAX_PAD_COUNT ? 7 : 5;
+  const searchQuery = gridSearchInput.value.trim().toLowerCase();
+  const nextQueueIdx = getNextQueuePadIndex(tabId);
 
   padGridEl.style.setProperty('--grid-cols', String(cols));
   padGridEl.style.setProperty('--grid-rows', String(rows));
@@ -646,12 +943,18 @@ function renderGrid() {
 
     const isYouTube = Boolean(padData && (padData.sourceType === 'youtube' || padData.youtubeId));
     const isOfflineYouTube = isYouTube && !isOnline();
+    const isNextInQueue = i === nextQueueIdx && Boolean(padData);
 
     const card = document.createElement('div');
     card.className = 'pad';
     if (!padData) card.classList.add('is-empty');
     if (player) card.classList.add('is-playing');
     if (padData?.missing) card.classList.add('is-missing');
+    if (isNextInQueue) card.classList.add('is-next-in-queue');
+    if (searchQuery) {
+      const matched = padData && String(padData.name || '').toLowerCase().includes(searchQuery);
+      card.classList.add(matched ? 'is-search-match' : 'is-search-dimmed');
+    }
     if (isOfflineYouTube) {
       card.classList.add('is-offline-yt');
       card.title = 'Offline — conecte-se à internet para reproduzir este link do YouTube';
@@ -674,6 +977,22 @@ function renderGrid() {
     numEl.className = 'pad-num';
     numEl.textContent = String(i + 1).padStart(2, '0');
     numGroup.appendChild(numEl);
+
+    if (config.keyboardShortcuts !== false && i < PAD_SHORTCUT_KEYS.length) {
+      const keyEl = document.createElement('span');
+      keyEl.className = 'pad-key-hint';
+      keyEl.textContent = PAD_SHORTCUT_KEYS[i];
+      keyEl.title = `Atalho: tecla ${PAD_SHORTCUT_KEYS[i]}`;
+      numGroup.appendChild(keyEl);
+    }
+
+    if (isNextInQueue) {
+      const nextBadge = document.createElement('span');
+      nextBadge.className = 'pad-next-badge';
+      nextBadge.textContent = 'PRÓX.';
+      nextBadge.title = 'Próxima música da fila';
+      numGroup.appendChild(nextBadge);
+    }
 
     if (orderPos !== -1) {
       const badge = document.createElement('span');
@@ -826,6 +1145,8 @@ function renderGrid() {
       }
       if (player) {
         stopPad(tabId, i, true);
+      } else if (queueState.continuous) {
+        await startQueueFromPad(tabId, i);
       } else {
         cancelQueue();
         await playPad(tabId, i);
@@ -1066,6 +1387,16 @@ function cancelQueue() {
   updateStatusBar();
 }
 
+function updateContinuousPlayUI() {
+  const active = Boolean(queueState.continuous);
+  btnPlayAll.classList.toggle('is-continuous', active);
+  iconPlayNormal.classList.toggle('is-hidden', active);
+  iconPlayContinuous.classList.toggle('is-hidden', !active);
+  btnPlayAll.title = active
+    ? 'Modo contínuo ATIVO: toca uma faixa após a outra continuamente (clique direito para desativar)'
+    : 'Tocar todos em sequência (clique direito: ativar modo contínuo)';
+}
+
 async function playPad(tabId, index, fromQueue = false) {
   const padData = config.tabs[tabId]?.[index];
   if (!padData) return;
@@ -1116,14 +1447,55 @@ async function playPad(tabId, index, fromQueue = false) {
   };
   activePlayers.set(key, playerEntry);
 
+  const cueIn = config.cuePointsEnabled !== false ? Number(padData.cueIn || 0) : 0;
+  const cueOut = config.cuePointsEnabled !== false ? Number(padData.cueOut || 0) : 0;
+
+  if (cueIn > 0) {
+    audio.addEventListener('loadedmetadata', () => {
+      if (!playerEntry.stopped && cueIn < (audio.duration || Infinity)) {
+        audio.currentTime = cueIn;
+      }
+    }, { once: true });
+  }
+
   audio.addEventListener('timeupdate', () => {
-    if (!playerEntry.stopped && config.activeTab === tabId) updatePlayingCardProgress(index, audio.duration, audio.currentTime);
+    if (playerEntry.stopped) return;
+    if (config.activeTab === tabId) updatePlayingCardProgress(index, audio.duration, audio.currentTime);
+
+    if (cueOut > 0 && audio.currentTime >= cueOut) {
+      if (!fromQueue && padData.loop) {
+        audio.currentTime = cueIn || 0;
+        return;
+      }
+      releasePlayer(playerEntry);
+      activePlayers.delete(key);
+      refreshDuckingVolumes();
+      if (fromQueue && queueState.mode && queueState.tabId === tabId && !playerEntry.crossfadeTriggered) {
+        advanceQueue();
+      } else {
+        renderGrid();
+        updateStatusBar();
+      }
+      return;
+    }
+
+    if (fromQueue && config.crossfadeEnabled && queueState.mode && queueState.tabId === tabId && !playerEntry.crossfadeTriggered) {
+      const duration = audio.duration || 0;
+      const effectiveEnd = cueOut > 0 ? Math.min(duration, cueOut) : duration;
+      const cfSec = Number(config.crossfadeSeconds || 3);
+      if (effectiveEnd > cfSec + 0.5 && (effectiveEnd - audio.currentTime) <= cfSec) {
+        playerEntry.crossfadeTriggered = true;
+        fadeOutPad(tabId, index, false, cfSec);
+        advanceQueue();
+      }
+    }
   });
 
   audio.addEventListener('ended', () => {
     if (playerEntry.stopped) return;
     activePlayers.delete(key);
-    if (fromQueue && queueState.mode && queueState.tabId === tabId) {
+    refreshDuckingVolumes();
+    if (fromQueue && queueState.mode && queueState.tabId === tabId && !playerEntry.crossfadeTriggered) {
       advanceQueue();
     } else {
       renderGrid();
@@ -1134,6 +1506,7 @@ async function playPad(tabId, index, fromQueue = false) {
   audio.addEventListener('error', () => {
     if (playerEntry.stopped) return;
     activePlayers.delete(key);
+    refreshDuckingVolumes();
     console.error('Erro de áudio:', audio.error, padData.fileUrl);
     showToast(`Erro ao reproduzir "${padData.name}". Verifique se o arquivo ainda existe.`);
     if (fromQueue && queueState.mode && queueState.tabId === tabId) {
@@ -1147,6 +1520,7 @@ async function playPad(tabId, index, fromQueue = false) {
   try {
     await connectAudioToVu(audio, playerEntry);
     await audio.play();
+    refreshDuckingVolumes();
     if (config.normalizeAudio && cachedNorm == null) {
       computeTrackNormalizationGain(padData.fileUrl, padData.filePath).then((gain) => {
         if (playerEntry.stopped) return;
@@ -1157,6 +1531,7 @@ async function playPad(tabId, index, fromQueue = false) {
   } catch (err) {
     if (!playerEntry.stopped) {
       activePlayers.delete(key);
+      refreshDuckingVolumes();
       console.error('Falha ao iniciar reprodução:', err);
       showToast(`Não foi possível iniciar "${padData.name}".`);
     }
@@ -1197,7 +1572,8 @@ async function playYouTubePad(tabId, index, padData, fromQueue = false) {
     fromQueue,
     duration: 0,
     currentTime: 0,
-    currentVolume: initialVol,
+    baseVolume: initialVol,
+    currentVolume: initialVol * getDuckMultiplierForTab(tabId),
     tabId,
     index,
     fadeTimer: null,
@@ -1206,17 +1582,27 @@ async function playYouTubePad(tabId, index, padData, fromQueue = false) {
 
   activePlayers.set(key, playerEntry);
   ytPlayersById.set(playerId, playerEntry);
+  refreshDuckingVolumes();
 
   iframe.contentWindow.postMessage(
     {
       cmd: 'play',
       playerId,
       videoId,
-      volume: initialVol,
+      volume: playerEntry.currentVolume,
       loop: !fromQueue && Boolean(padData.loop)
     },
     '*'
   );
+
+  const cueIn = config.cuePointsEnabled !== false ? Number(padData.cueIn || 0) : 0;
+  if (cueIn > 0) {
+    setTimeout(() => {
+      if (!playerEntry.stopped && ytBridgeFrame?.contentWindow) {
+        ytBridgeFrame.contentWindow.postMessage({ cmd: 'seekTo', playerId, seconds: cueIn }, '*');
+      }
+    }, 900);
+  }
 
   renderGrid();
   updateStatusBar();
@@ -1239,28 +1625,31 @@ function updatePlayingCardProgress(index, duration, current) {
 
 function setPlayerVolume(player, linearVolume, smooth = false) {
   const clamped = Math.max(0, Math.min(1, linearVolume));
+  const duckFactor = player.fadeTimer ? 1 : getDuckMultiplierForTab(player.tabId);
   if (player.type === 'youtube') {
-    player.currentVolume = clamped;
+    player.baseVolume = clamped;
+    const effective = clamped * duckFactor;
+    player.currentVolume = effective;
     if (ytBridgeFrame?.contentWindow && player.playerId) {
-      ytBridgeFrame.contentWindow.postMessage({ cmd: 'setVolume', playerId: player.playerId, volume: clamped }, '*');
+      ytBridgeFrame.contentWindow.postMessage({ cmd: 'setVolume', playerId: player.playerId, volume: effective }, '*');
     }
   } else if (player.audio) {
     player.baseVolume = clamped;
     if (player.gainNode && sharedAudioCtx) {
-      const effectiveGain = clamped * (config?.normalizeAudio ? (player.normGain ?? 1) : 1);
+      const effectiveGain = clamped * duckFactor * (config?.normalizeAudio ? (player.normGain ?? 1) : 1);
       if (smooth) {
         player.gainNode.gain.setTargetAtTime(effectiveGain, sharedAudioCtx.currentTime, 0.08);
       } else {
         player.gainNode.gain.setValueAtTime(effectiveGain, sharedAudioCtx.currentTime);
       }
     } else {
-      player.audio.volume = clamped;
+      player.audio.volume = clamped * duckFactor;
     }
   }
 }
 
 function getPlayerVolume(player) {
-  if (player.type === 'youtube') return player.currentVolume ?? 1;
+  if (player.type === 'youtube') return player.baseVolume ?? player.currentVolume ?? 1;
   return player.baseVolume ?? player.audio?.volume ?? 1;
 }
 
@@ -1293,6 +1682,7 @@ function stopPad(tabId, index, stopQueue = true) {
   if (player) {
     releasePlayer(player);
     activePlayers.delete(key);
+    refreshDuckingVolumes();
   }
   if (stopQueue && queueState.mode) {
     cancelQueue();
@@ -1302,12 +1692,13 @@ function stopPad(tabId, index, stopQueue = true) {
   }
 }
 
-function fadeOutPad(tabId, index, stopQueue = true) {
+function fadeOutPad(tabId, index, stopQueue = true, customSeconds = null) {
   const key = padKey(tabId, index);
   const player = activePlayers.get(key);
   if (!player) return;
 
-  const fadeMs = Math.max(200, (config.fadeSeconds || 2) * 1000);
+  const fadeSec = customSeconds != null ? customSeconds : (config.fadeSeconds || 2);
+  const fadeMs = Math.max(200, fadeSec * 1000);
   const startVol = getPlayerVolume(player);
   const steps = 20;
   const intervalMs = fadeMs / steps;
@@ -1379,11 +1770,94 @@ async function startQueue(mode) {
   await playPad(tabId, items[0], true);
 }
 
+async function startQueueFromPad(tabId, startIndex) {
+  const pads = config.tabs[tabId] || [];
+  const visibleCount = getVisiblePadCount();
+  const items = pads
+    .slice(0, visibleCount)
+    .map((p, idx) => (p ? idx : -1))
+    .filter((idx) => idx !== -1);
+  if (items.length === 0) return;
+
+  const startPos = Math.max(0, items.indexOf(startIndex));
+  stopAll();
+  queueState.mode = 'all';
+  queueState.tabId = tabId;
+  queueState.items = items;
+  queueState.cursor = startPos;
+  updateOrderUI();
+  await playPad(tabId, items[startPos], true);
+}
+
+async function stepTrack(direction) {
+  const tabId = config.activeTab;
+  const pads = config.tabs[tabId] || [];
+  const visibleCount = getVisiblePadCount();
+
+  if (queueState.mode && queueState.tabId === tabId && queueState.items.length > 0) {
+    let targetCursor = queueState.cursor + direction;
+    if (targetCursor >= queueState.items.length) {
+      if (queueState.repeat || queueState.continuous) {
+        if (queueState.mode === 'shuffle') queueState.items = shuffleArray(queueState.items);
+        targetCursor = 0;
+      } else {
+        showToast('Última música da fila.');
+        return;
+      }
+    } else if (targetCursor < 0) {
+      targetCursor = (queueState.repeat || queueState.continuous) ? queueState.items.length - 1 : 0;
+    }
+
+    for (const [, p] of activePlayers.entries()) {
+      releasePlayer(p);
+    }
+    activePlayers.clear();
+    queueState.cursor = targetCursor;
+    updateOrderUI();
+    await playPad(tabId, queueState.items[targetCursor], true);
+    return;
+  }
+
+  // No active queue: step relative to currently playing pad in activeTab (or first/last filled)
+  const filledIndices = pads
+    .slice(0, visibleCount)
+    .map((p, idx) => (p ? idx : -1))
+    .filter((idx) => idx !== -1);
+  if (filledIndices.length === 0) {
+    showToast('Nenhuma música adicionada nesta aba.');
+    return;
+  }
+
+  let currentPadIdx = -1;
+  for (const [, p] of activePlayers.entries()) {
+    if (p.tabId === tabId) {
+      currentPadIdx = p.index;
+      break;
+    }
+  }
+
+  let targetPadIdx;
+  if (currentPadIdx === -1) {
+    targetPadIdx = direction > 0 ? filledIndices[0] : filledIndices[filledIndices.length - 1];
+  } else {
+    const pos = filledIndices.indexOf(currentPadIdx);
+    const nextPos = (pos + direction + filledIndices.length) % filledIndices.length;
+    targetPadIdx = filledIndices[nextPos];
+  }
+
+  stopAll();
+  if (queueState.continuous) {
+    await startQueueFromPad(tabId, targetPadIdx);
+  } else {
+    await playPad(tabId, targetPadIdx);
+  }
+}
+
 async function advanceQueue() {
   if (!queueState.mode) return;
   let nextCursor = queueState.cursor + 1;
   if (nextCursor >= queueState.items.length) {
-    if (queueState.repeat && queueState.items.length > 0) {
+    if ((queueState.repeat || queueState.continuous) && queueState.items.length > 0) {
       if (queueState.mode === 'shuffle') {
         queueState.items = shuffleArray(queueState.items);
       }
@@ -1467,10 +1941,33 @@ async function openSettings() {
   renderSettingsToggles();
   singleTrackCheckbox.checked = Boolean(config.singleTrackOnMusicTabs);
   normalizeAudioCheckbox.checked = Boolean(config.normalizeAudio);
+  keyboardShortcutsCheckbox.checked = config.keyboardShortcuts !== false;
+  midiEnabledCheckbox.checked = Boolean(config.midiEnabled);
+  themeSelect.value = config.theme || 'dark';
+  crossfadeCheckbox.checked = Boolean(config.crossfadeEnabled);
+  crossfadeSecondsSelect.value = String(config.crossfadeSeconds || 3);
+  cuePointsCheckbox.checked = config.cuePointsEnabled !== false;
+  duckingCheckbox.checked = Boolean(config.duckingEnabled);
+  duckingPercentSelect.value = String(config.duckingPercent || 35);
+  eqEnabledCheckbox.checked = Boolean(config.eqEnabled);
+  eqBassInput.value = String(config.eqBass || 0);
+  eqMidInput.value = String(config.eqMid || 0);
+  eqTrebleInput.value = String(config.eqTreble || 0);
+  updateEqControlsUI();
   boldFocusSelect.value = config.boldFocus === 'title' ? 'title' : 'artist';
   randomColorsCheckbox.checked = Boolean(config.randomColorsOnAdd);
   await populateAudioOutputs();
   settingsDialog.showModal();
+}
+
+function updateEqControlsUI() {
+  const b = Number(eqBassInput.value || 0);
+  const m = Number(eqMidInput.value || 0);
+  const t = Number(eqTrebleInput.value || 0);
+  eqBassValEl.textContent = `${b > 0 ? '+' : ''}${b} dB`;
+  eqMidValEl.textContent = `${m > 0 ? '+' : ''}${m} dB`;
+  eqTrebleValEl.textContent = `${t > 0 ? '+' : ''}${t} dB`;
+  eqControlsEl.classList.toggle('is-disabled', !eqEnabledCheckbox.checked);
 }
 
 // Pad Editor Dialog
@@ -1508,6 +2005,9 @@ function openPadEditor(tabId, index) {
   padVolumeInput.value = String(volPct);
   padVolumeValueEl.textContent = `${volPct}%`;
   padLoopInput.checked = Boolean(padData?.loop);
+  padCueGroupEl.style.display = config.cuePointsEnabled !== false ? '' : 'none';
+  padCueInInput.value = String(padData?.cueIn || 0);
+  padCueOutInput.value = String(padData?.cueOut || 0);
   btnPadRemove.style.display = padData ? '' : 'none';
 
   padDialog.showModal();
@@ -1529,7 +2029,21 @@ function initColorPresets() {
 }
 
 // Event Listeners
+btnPrevTrack.addEventListener('click', () => stepTrack(-1));
+btnNextTrack.addEventListener('click', () => stepTrack(1));
 btnPlayAll.addEventListener('click', () => startQueue('all'));
+btnPlayAll.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  queueState.continuous = !queueState.continuous;
+  updateContinuousPlayUI();
+  renderGrid();
+  updateStatusBar();
+  showToast(
+    queueState.continuous
+      ? 'Modo contínuo ATIVADO: as faixas tocarão uma após a outra.'
+      : 'Modo contínuo desativado.'
+  );
+});
 btnPlayOrder.addEventListener('click', () => startQueue('order'));
 btnPlayShuffle.addEventListener('click', () => startQueue('shuffle'));
 
@@ -1545,7 +2059,49 @@ playlistNameInput.addEventListener('change', async () => {
   const upper = playlistNameInput.value.trim().toUpperCase();
   playlistNameInput.value = upper;
   config.playlistNames[config.activeTab] = upper;
+  updatePlaylistNameUI();
   await persistConfig();
+});
+
+gridSearchInput.addEventListener('input', () => {
+  renderGrid();
+});
+
+btnSaveProfile.addEventListener('click', async () => {
+  const tabId = config.activeTab;
+  const tabMeta = TAB_CATALOG.find((t) => t.id === tabId);
+  const typedName = playlistNameInput.value.trim().toUpperCase();
+  const finalName = typedName || (tabMeta?.label || 'PLAYLIST').toUpperCase();
+  playlistNameInput.value = finalName;
+  if (!config.playlistNames) config.playlistNames = {};
+  config.playlistNames[tabId] = finalName;
+  await persistConfig();
+
+  const res = await window.padApi.saveNamedPlaylist({
+    tabId,
+    playlistName: finalName,
+    padCount: getVisiblePadCount(),
+    pads: config.tabs[tabId] || [],
+    order: getOrderList(tabId)
+  });
+  if (res.error) {
+    showToast(res.error);
+    return;
+  }
+  await refreshSavedPlaylistsSelect();
+  if (res.id) savedPlaylistsSelect.value = res.id;
+  showToast(`Playlist "${finalName}" salva na lista rápida!`);
+});
+
+savedPlaylistsSelect.addEventListener('change', async () => {
+  const id = savedPlaylistsSelect.value;
+  if (!id) return;
+  const res = await window.padApi.loadNamedPlaylist(id);
+  if (res.error) {
+    showToast(res.error);
+    return;
+  }
+  await applyLoadedPlaylistToActiveTab(res);
 });
 
 btnBackupSave.addEventListener('click', async () => {
@@ -1577,29 +2133,7 @@ btnBackupLoad.addEventListener('click', async () => {
     showToast(res.error);
     return;
   }
-
-  stopAll();
-  const tabId = config.activeTab;
-  config.tabs[tabId] = res.pads;
-  config.padCount = res.padCount;
-  if (!config.playlistNames) config.playlistNames = {};
-  config.playlistNames[tabId] = res.playlistName || '';
-  customOrders.set(tabId, res.order || []);
-  await persistConfig();
-  updatePlaylistNameUI();
-  updateGridSizeUI();
-  updateOrderUI();
-  renderGrid();
-  updateStatusBar();
-
-  const total = res.pads.filter(Boolean).length;
-  const missingCount = res.pads.filter((p) => p && p.missing).length;
-  const label = res.playlistName ? `"${res.playlistName}"` : 'Playlist';
-  if (missingCount > 0) {
-    showToast(`${label} carregada (${total} músicas, ${missingCount} arquivo(s) não encontrado(s) no PC).`);
-  } else {
-    showToast(`${label} carregada com ${total} música(s)!`);
-  }
+  await applyLoadedPlaylistToActiveTab(res);
 });
 
 btnRepeat.addEventListener('click', () => {
@@ -1664,6 +2198,84 @@ normalizeAudioCheckbox.addEventListener('change', async () => {
       setPlayerVolume(p, p.baseVolume, true);
     }
   }
+});
+
+keyboardShortcutsCheckbox.addEventListener('change', async () => {
+  config.keyboardShortcuts = keyboardShortcutsCheckbox.checked;
+  await persistConfig();
+  renderGrid();
+});
+
+crossfadeCheckbox.addEventListener('change', async () => {
+  config.crossfadeEnabled = crossfadeCheckbox.checked;
+  await persistConfig();
+});
+
+crossfadeSecondsSelect.addEventListener('change', async () => {
+  config.crossfadeSeconds = Number(crossfadeSecondsSelect.value);
+  await persistConfig();
+});
+
+cuePointsCheckbox.addEventListener('change', async () => {
+  config.cuePointsEnabled = cuePointsCheckbox.checked;
+  await persistConfig();
+});
+
+duckingCheckbox.addEventListener('change', async () => {
+  config.duckingEnabled = duckingCheckbox.checked;
+  await persistConfig();
+  refreshDuckingVolumes();
+});
+
+duckingPercentSelect.addEventListener('change', async () => {
+  config.duckingPercent = Number(duckingPercentSelect.value);
+  await persistConfig();
+  refreshDuckingVolumes();
+});
+
+eqEnabledCheckbox.addEventListener('change', async () => {
+  config.eqEnabled = eqEnabledCheckbox.checked;
+  updateEqControlsUI();
+  applyEqSettings();
+  await persistConfig();
+});
+
+for (const [inputEl, key] of [
+  [eqBassInput, 'eqBass'],
+  [eqMidInput, 'eqMid'],
+  [eqTrebleInput, 'eqTreble']
+]) {
+  inputEl.addEventListener('input', () => {
+    config[key] = Number(inputEl.value);
+    updateEqControlsUI();
+    applyEqSettings();
+  });
+  inputEl.addEventListener('change', async () => {
+    config[key] = Number(inputEl.value);
+    await persistConfig();
+  });
+}
+
+btnEqReset.addEventListener('click', async () => {
+  config.eqBass = 0;
+  config.eqMid = 0;
+  config.eqTreble = 0;
+  eqBassInput.value = '0';
+  eqMidInput.value = '0';
+  eqTrebleInput.value = '0';
+  updateEqControlsUI();
+  applyEqSettings();
+  await persistConfig();
+});
+
+document.querySelectorAll('.settings-nav-btn[data-settings-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const target = btn.getAttribute('data-settings-tab');
+    document.querySelectorAll('.settings-nav-btn').forEach((b) => b.classList.toggle('is-active', b === btn));
+    document.querySelectorAll('.settings-pane').forEach((pane) => {
+      pane.classList.toggle('is-active', pane.getAttribute('data-settings-pane') === target);
+    });
+  });
 });
 
 boldFocusSelect.addEventListener('change', async () => {
@@ -1738,8 +2350,133 @@ btnTestOutput.addEventListener('click', async () => {
   }
 });
 
+themeSelect.addEventListener('change', async () => {
+  config.theme = themeSelect.value || 'dark';
+  applyTheme(config.theme);
+  await persistConfig();
+});
+
+midiEnabledCheckbox.addEventListener('change', async () => {
+  config.midiEnabled = midiEnabledCheckbox.checked;
+  await persistConfig();
+  await syncMidiState();
+});
+
+btnRelocateFolder.addEventListener('click', async () => {
+  const res = await window.padApi.relocateMissingFolder(config);
+  if (res.canceled) return;
+  if (res.config) config = res.config;
+  renderGrid();
+  if (res.updatedCount > 0) {
+    showToast(`${res.updatedCount} arquivo(s) reconectado(s) com sucesso!`);
+  } else if (res.remainingMissing > 0) {
+    showToast(`Nenhum arquivo perdido encontrado na pasta selecionada (${res.remainingMissing} ainda pendente(s)).`);
+  } else {
+    showToast('Não havia arquivos perdidos para relocalizar.');
+  }
+});
+
+btnExportZip.addEventListener('click', async () => {
+  const tabId = config.activeTab;
+  const tabMeta = TAB_CATALOG.find((t) => t.id === tabId);
+  const playlistName = playlistNameInput.value.trim();
+
+  exportZipStatusEl.classList.remove('is-hidden', 'is-done', 'is-error');
+  exportZipBarEl.style.width = '40%';
+  exportZipTextEl.textContent = 'Compactando músicas e gerando pacote...';
+  btnExportZip.disabled = true;
+
+  try {
+    const res = await window.padApi.exportPlaylistZip({
+      tabId,
+      tabLabel: tabMeta?.label || tabId,
+      playlistName,
+      padCount: getVisiblePadCount(),
+      pads: config.tabs[tabId] || [],
+      order: getOrderList(tabId)
+    });
+    if (res.canceled) {
+      exportZipStatusEl.classList.add('is-hidden');
+      return;
+    }
+    if (res.error) {
+      exportZipStatusEl.classList.add('is-error');
+      exportZipBarEl.style.width = '100%';
+      exportZipTextEl.textContent = res.error;
+      showToast(res.error);
+      return;
+    }
+    exportZipStatusEl.classList.add('is-done');
+    exportZipBarEl.style.width = '100%';
+    const msg = `Pacote exportado com sucesso (${res.copiedFiles} música(s))!`;
+    exportZipTextEl.textContent = msg;
+    playbackStatusEl.textContent = msg;
+    showToast(msg);
+  } finally {
+    btnExportZip.disabled = false;
+  }
+});
+
 btnOpenDataFolder.addEventListener('click', () => {
   window.padApi.openDataFolder();
+});
+
+function setUpdaterUI({ state, version, percent, message }) {
+  updaterStatusBoxEl.classList.remove('is-hidden', 'is-done', 'is-error');
+  if (state === 'checking') {
+    updaterProgressBarEl.style.width = '30%';
+    updaterStatusTextEl.textContent = 'Verificando atualizações no GitHub...';
+  } else if (state === 'available') {
+    updaterProgressBarEl.style.width = '45%';
+    updaterStatusTextEl.textContent = `Nova versão v${version} encontrada! Baixando...`;
+  } else if (state === 'progress') {
+    updaterProgressBarEl.style.width = `${Math.max(5, Math.min(100, percent || 0))}%`;
+    updaterStatusTextEl.textContent = `Baixando atualização: ${percent || 0}%`;
+  } else if (state === 'downloaded') {
+    updaterStatusBoxEl.classList.add('is-done');
+    updaterProgressBarEl.style.width = '100%';
+    updaterStatusTextEl.textContent = `Versão v${version} pronta para instalar!`;
+    btnInstallUpdate.classList.remove('is-hidden');
+    btnCheckUpdates.disabled = false;
+    showToast(`Atualização v${version} pronta! Abra Configurações para reiniciar e instalar.`);
+  } else if (state === 'not-available') {
+    updaterStatusBoxEl.classList.add('is-done');
+    updaterProgressBarEl.style.width = '100%';
+    updaterStatusTextEl.textContent = `Você já está na versão mais recente (v${version}).`;
+    btnCheckUpdates.disabled = false;
+  } else if (state === 'error') {
+    updaterStatusBoxEl.classList.add('is-error');
+    updaterProgressBarEl.style.width = '100%';
+    updaterStatusTextEl.textContent = message || 'Erro ao verificar atualizações.';
+    btnCheckUpdates.disabled = false;
+  }
+}
+
+window.padApi.onUpdaterStatus((payload) => {
+  if (payload) setUpdaterUI(payload);
+});
+
+btnCheckUpdates.addEventListener('click', async () => {
+  btnCheckUpdates.disabled = true;
+  btnInstallUpdate.classList.add('is-hidden');
+  setUpdaterUI({ state: 'checking' });
+
+  const res = await window.padApi.checkForUpdates();
+  if (res?.devMode) {
+    updaterStatusBoxEl.classList.remove('is-hidden', 'is-error');
+    updaterStatusBoxEl.classList.add('is-done');
+    updaterProgressBarEl.style.width = '100%';
+    updaterStatusTextEl.textContent = `Modo desenvolvimento (v${res.version}). Atualizações automáticas funcionam na versão instalada (.exe).`;
+    btnCheckUpdates.disabled = false;
+    return;
+  }
+  if (res?.error) {
+    setUpdaterUI({ state: 'error', message: res.error });
+  }
+});
+
+btnInstallUpdate.addEventListener('click', () => {
+  window.padApi.installUpdateNow();
 });
 
 btnPadPickFile.addEventListener('click', async () => {
@@ -1830,7 +2567,9 @@ padForm.addEventListener('submit', async (e) => {
     name: padNameInput.value.trim() || 'Sem nome',
     color: padColorInput.value,
     volume: Number(padVolumeInput.value) / 100,
-    loop: padLoopInput.checked
+    loop: padLoopInput.checked,
+    cueIn: Math.max(0, Number(padCueInInput.value) || 0),
+    cueOut: Math.max(0, Number(padCueOutInput.value) || 0)
   };
 
   if (draftSourceType === 'youtube') {
@@ -1865,9 +2604,39 @@ document.querySelectorAll('[data-close-dialog]').forEach((btn) => {
   });
 });
 
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !settingsDialog.open && !padDialog.open) {
-    stopAll();
+window.addEventListener('keydown', async (e) => {
+  if (settingsDialog.open || padDialog.open) return;
+
+  const tag = document.activeElement?.tagName;
+  const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+
+  if (e.key === 'Escape') {
+    if (isTyping) {
+      document.activeElement.blur();
+    } else {
+      stopAll();
+    }
+    return;
+  }
+
+  if (isTyping || e.ctrlKey || e.altKey || e.metaKey || config?.keyboardShortcuts === false) return;
+
+  const upperKey = String(e.key || '').toUpperCase();
+  const idx = PAD_SHORTCUT_KEYS.indexOf(upperKey);
+  if (idx === -1 || idx >= getVisiblePadCount()) return;
+
+  const tabId = config.activeTab;
+  const padData = config.tabs[tabId]?.[idx];
+  if (!padData) return;
+
+  e.preventDefault();
+  if (activePlayers.has(padKey(tabId, idx))) {
+    stopPad(tabId, idx, true);
+  } else if (queueState.continuous) {
+    await startQueueFromPad(tabId, idx);
+  } else {
+    cancelQueue();
+    await playPad(tabId, idx);
   }
 });
 
@@ -1891,8 +2660,17 @@ async function bootstrap() {
   masterVolumeEl.value = String(Math.round((config.masterVolume ?? 1) * 100));
   masterVolumeValueEl.textContent = `${masterVolumeEl.value}%`;
   fadeSelectEl.value = String(config.fadeSeconds ?? 2);
+  const verInfo = await window.padApi.getAppVersionInfo();
+  if (appVersionLabelEl && verInfo?.version) {
+    appVersionLabelEl.textContent = `v${verInfo.version}`;
+  }
+  applyTheme(config.theme);
+  initMediaSessionKeys();
+  await syncMidiState();
   updatePlaylistNameUI();
+  await refreshSavedPlaylistsSelect();
   updateGridSizeUI();
+  await refreshSavedPlaylistsSelect();
   renderTabs();
   renderGrid();
   updateOrderUI();

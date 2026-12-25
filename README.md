@@ -1,30 +1,25 @@
 # SoundGrid
 
-Player de playlists locais e botoneira (*cartwall*) desktop desenvolvido em **Electron**, com grade configurável, ordem personalizada, reprodução aleatória, suporte a links do YouTube (somente áudio) e normalização de volume.
+Player de playlists locais e botoneira (*cartwall*) desktop desenvolvido em **Electron**, com grade configurável (35 ou 70 pads), ordem personalizada e aleatória, modo contínuo, suporte a links do YouTube (somente áudio), equalizador de 3 bandas, normalização de volume, controladora MIDI, temas visuais e backup completo em `.json` ou `.zip`.
 
-## Funcionalidades
+## Funcionalidades Principais
 
 - **Grade adaptativa (35 ou 70 quadrados):** alterne entre `7×5` (35 pads) e `10×7` (70 pads) ocupando toda a tela, sem perder os pads já configurados.
 - **Arquivos locais e YouTube:**
-  - Clique esquerdo em um quadrado vazio para selecionar **um ou vários arquivos** do computador em sequência (`mp3`, `wav`, `ogg`, `m4a`, `flac`, `aac`, `webm`, `opus`).
-  - Arraste e solte arquivos do Windows Explorer ou links do YouTube diretamente nos quadrados.
-  - Clique em `✎` para editar nome, cor (paleta de 36 cores), volume individual, loop ou colar um link do YouTube (reprodução somente em áudio oculto quando online).
-  - Arraste qualquer quadrado preenchido para reorganizar sua posição na grade.
-  - Bloqueio automático de músicas/links duplicados na mesma aba.
+  - Clique esquerdo em um quadrado vazio para selecionar **um ou vários arquivos** em sequência (`mp3`, `wav`, `ogg`, `m4a`, `flac`, `aac`, `webm`, `opus`).
+  - Arraste e solte arquivos do Windows Explorer ou links do YouTube diretamente nos quadrados, ou arraste um quadrado sobre outro para reorganizar.
+  - Edite nome, cor (paleta de 36 cores), volume individual, loop, link do YouTube e pontos **Cue In / Cue Out** em `✎`, ou remova direto em `✕`.
+  - Bloqueio automático de músicas/links duplicados na mesma aba e relocalizador de pastas movidas.
 - **Modos de reprodução:**
-  - **Individual:** clique no quadrado para tocar/parar, com barra de progresso clicável (*seek*), `■` Stop e `↘` Fade.
-  - **Tocar Todos:** reproduz os quadrados preenchidos da aba em sequência.
-  - **Ordem Personalizada:** clique com o botão direito nos quadrados para definir `#1`, `#2`, `#3`...
-  - **Ordem Aleatória (Shuffle):** embaralha os quadrados preenchidos da aba.
-  - **Repetir** e **Limpar Ordem**, além do atalho global **`Esc` (`STOP ALL`)**.
-- **Controles de áudio e visual:**
+  - **Individual**, **Tocar Todos**, **Ordem Personalizada** (clique direito no quadrado), **Ordem Aleatória (Shuffle)**, **Modo Contínuo** (clique direito no Play), **Anterior / Próxima**, **Repetir** e **`Esc` (`STOP ALL`)**.
+  - Destaque visual do próximo quadrado (`PRÓX.`) e barra de progresso clicável (*seek*).
+- **Áudio e Visual:**
   - Barra de volume principal + **VU meter digital** em 16 LEDs quadrados.
-  - **Normalizador de volume** opcional em Configurações (`⚙`) para equilibrar faixas locais baixas e altas preservando a dinâmica.
-  - **Cores aleatórias** opcionais com algoritmo que evita cores iguais em quadrados vizinhos.
-  - **Destaque em negrito** configurável entre *Cantor / Banda* ou *Nome da música*.
-  - Seleção de dispositivo de saída (`setSinkId`) e indicador **Online / Offline** (deixando links do YouTube em cinza quando offline).
-- **Backup e restauração de playlists:**
-  - Nomeie cada playlist diretamente no topo (em maiúsculas) e exporte/importe backups em `.json`.
+  - **Crossfade** entre faixas, **Modo Ducking** (atenua músicas ao tocar SFX/FX/Vinhetas), **Equalizador 3 bandas**, **Normalizador de volume**, seleção de dispositivo de saída (`setSinkId`) e 3 **temas visuais**.
+  - Atalhos de teclado (`1–0`, `Q–P`, `A–L`), controladora **MIDI** e teclas de mídia.
+- **Backups e Atualizações:**
+  - Salve playlists na lista rápida (`★`), exporte/importe backups `.json` ou pacotes completos `.zip` (com cópia das músicas) na pasta `Documentos\SoundGrid`.
+  - Verificação de atualizações integrada via **GitHub Releases** (`electron-updater`).
 
 ## Scripts
 
@@ -39,8 +34,6 @@ npm start
 npm run build
 ```
 
-## Armazenamento
+## Documentação
 
-As músicas locais permanecem nas pastas originais do computador. Configurações, nomes de playlists e mapeamentos dos pads são salvos localmente em:
-
-`%APPDATA%\soundgrid-desktop\soundgrid-config.json`
+Consulte [DOCUMENTACAO.md](DOCUMENTACAO.md) para detalhes de arquitetura, IPC, formato de arquivos de backup, atalhos e fluxo de release automático no GitHub.

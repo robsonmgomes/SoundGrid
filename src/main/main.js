@@ -1,7 +1,10 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, session } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
+const os = require('os');
+const { execFile } = require('child_process');
 const { pathToFileURL } = require('url');
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -25,6 +28,7 @@ function createDefaultConfig() {
     },
     activeTab: 'musicas',
     padCount: DEFAULT_PAD_COUNT,
+    theme: 'dark',
     boldFocus: 'artist',
     randomColorsOnAdd: false,
     playlistNames: {},
@@ -32,6 +36,17 @@ function createDefaultConfig() {
     fadeSeconds: 2,
     singleTrackOnMusicTabs: true,
     normalizeAudio: false,
+    keyboardShortcuts: true,
+    midiEnabled: false,
+    crossfadeEnabled: false,
+    crossfadeSeconds: 3,
+    cuePointsEnabled: true,
+    duckingEnabled: false,
+    duckingPercent: 35,
+    eqEnabled: false,
+    eqBass: 0,
+    eqMid: 0,
+    eqTreble: 0,
     outputDeviceId: 'default',
     tabs
   };
@@ -55,6 +70,8 @@ function normalizePadItem(item) {
       color: typeof item.color === 'string' ? item.color : '',
       volume: typeof item.volume === 'number' ? Math.max(0, Math.min(1, item.volume)) : 1,
       loop: Boolean(item.loop),
+      cueIn: typeof item.cueIn === 'number' && item.cueIn >= 0 ? item.cueIn : 0,
+      cueOut: typeof item.cueOut === 'number' && item.cueOut > 0 ? item.cueOut : 0,
       missing: false
     };
   }
@@ -68,6 +85,8 @@ function normalizePadItem(item) {
     color: typeof item.color === 'string' ? item.color : '',
     volume: typeof item.volume === 'number' ? Math.max(0, Math.min(1, item.volume)) : 1,
     loop: Boolean(item.loop),
+    cueIn: typeof item.cueIn === 'number' && item.cueIn >= 0 ? item.cueIn : 0,
+    cueOut: typeof item.cueOut === 'number' && item.cueOut > 0 ? item.cueOut : 0,
     missing: !fs.existsSync(String(item.filePath))
   };
 }
@@ -78,15 +97,162 @@ function stripTransientPadFields(pad) {
   return rest;
 }
 
+function getDocumentsBackupDir() {
+  const dir = path.join(app.getPath('documents'), 'SoundGrid');
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  return dir;
+}
+
+function getPlaylistsDir() {
+  const dir = path.join(app.getPath('userData'), 'playlists');
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  return dir;
+}
+
+function slugifyPlaylistId(name) {
+  const base = String(name || 'playlist')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  return base || 'playlist';
+}
+
+function buildPlaylistBackupObject(payload, fallbackName) {
+  const rawName = String(payload?.playlistName || '').trim();
+  const pads = Array.isArray(payload?.pads)
+    ? Array.from({ length: MAX_PAD_COUNT }, (_, idx) => stripTransientPadFields(normalizePadItem(payload.pads[idx])))
+    : Array.from({ length: MAX_PAD_COUNT }, () => null);
+
+  return {
+    app: 'SoundGrid',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    tabId: String(payload?.tabId || 'musicas'),
+    playlistName: rawName || fallbackName,
+    padCount: payload?.padCount === MAX_PAD_COUNT ? MAX_PAD_COUNT : DEFAULT_PAD_COUNT,
+    order: Array.isArray(payload?.order)
+      ? payload.order.filter((n) => Number.isInteger(n) && n >= 0 && n < MAX_PAD_COUNT)
+      : [],
+    pads
+  };
+}
+
+function parsePlaylistBackupContent(content, fallbackName) {
+  const parsed = JSON.parse(content);
+  if (!parsed || !Array.isArray(parsed.pads)) {
+    return { error: 'Arquivo não é um backup válido do SoundGrid.' };
+  }
+
+  const pads = Array.from({ length: MAX_PAD_COUNT }, (_, idx) => normalizePadItem(parsed.pads[idx]));
+  const hasHighPads = pads.slice(DEFAULT_PAD_COUNT).some(Boolean);
+  const padCount = parsed.padCount === MAX_PAD_COUNT || hasHighPads ? MAX_PAD_COUNT : DEFAULT_PAD_COUNT;
+  const order = Array.isArray(parsed.order)
+    ? parsed.order.filter((n) => Number.isInteger(n) && n >= 0 && n < MAX_PAD_COUNT && Boolean(pads[n]))
+    : [];
+
+  const playlistName =
+    typeof parsed.playlistName === 'string' && parsed.playlistName.trim()
+      ? parsed.playlistName.trim().slice(0, 40)
+      : String(fallbackName || '')
+          .replace(/\.(json|zip|bkp)$/i, '')
+          .replace(/-pacote$/i, '')
+          .replace(/_/g, ' ')
+          .trim()
+          .slice(0, 40);
+
+  return { playlistName, pads, order, padCount };
+}
+
+function listSavedPlaylists() {
+  const dir = getPlaylistsDir();
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
+  const items = [];
+  for (const file of files) {
+    try {
+      const fullPath = path.join(dir, file);
+      const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+      if (!parsed || !Array.isArray(parsed.pads)) continue;
+      const id = path.basename(file, '.json');
+      const count = parsed.pads.filter(Boolean).length;
+      items.push({
+        id,
+        playlistName: String(parsed.playlistName || id).slice(0, 40),
+        count,
+        exportedAt: parsed.exportedAt || ''
+      });
+    } catch {
+      // Skip malformed playlist files
+    }
+  }
+  return items.sort((a, b) => a.playlistName.localeCompare(b.playlistName, 'pt-BR'));
+}
+
+function runPowerShell(script) {
+  return new Promise((resolve, reject) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      { windowsHide: true },
+      (err, stdout, stderr) => {
+        if (err) reject(new Error(stderr || err.message));
+        else resolve(stdout);
+      }
+    );
+  });
+}
+
+function indexFilesInDirectory(rootDir) {
+  const map = new Map();
+  const stack = [rootDir];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+      } else if (entry.isFile()) {
+        const key = entry.name.toLowerCase();
+        if (!map.has(key)) map.set(key, fullPath);
+      }
+    }
+  }
+  return map;
+}
+
 function normalizeConfig(raw) {
   const defaults = createDefaultConfig();
   const cfg = {
     ...defaults,
     ...(raw && typeof raw === 'object' ? raw : {}),
     padCount: raw?.padCount === 70 ? 70 : DEFAULT_PAD_COUNT,
+    theme: ['dark', 'contrast', 'studio'].includes(raw?.theme) ? raw.theme : 'dark',
     boldFocus: raw?.boldFocus === 'title' ? 'title' : 'artist',
     randomColorsOnAdd: Boolean(raw?.randomColorsOnAdd),
     normalizeAudio: Boolean(raw?.normalizeAudio),
+    keyboardShortcuts: raw?.keyboardShortcuts === undefined ? true : Boolean(raw.keyboardShortcuts),
+    midiEnabled: Boolean(raw?.midiEnabled),
+    crossfadeEnabled: Boolean(raw?.crossfadeEnabled),
+    crossfadeSeconds: [1, 2, 3, 5].includes(Number(raw?.crossfadeSeconds)) ? Number(raw.crossfadeSeconds) : 3,
+    cuePointsEnabled: raw?.cuePointsEnabled === undefined ? true : Boolean(raw.cuePointsEnabled),
+    duckingEnabled: Boolean(raw?.duckingEnabled),
+    duckingPercent: [20, 35, 50, 70].includes(Number(raw?.duckingPercent)) ? Number(raw.duckingPercent) : 35,
+    eqEnabled: Boolean(raw?.eqEnabled),
+    eqBass: typeof raw?.eqBass === 'number' ? Math.max(-12, Math.min(12, raw.eqBass)) : 0,
+    eqMid: typeof raw?.eqMid === 'number' ? Math.max(-12, Math.min(12, raw.eqMid)) : 0,
+    eqTreble: typeof raw?.eqTreble === 'number' ? Math.max(-12, Math.min(12, raw.eqTreble)) : 0,
     enabledTabs: {
       ...defaults.enabledTabs,
       ...(raw?.enabledTabs || {})
@@ -349,6 +515,58 @@ app.whenReady().then(async () => {
   );
 
   await startYouTubeHostServer();
+  getDocumentsBackupDir();
+
+  function sendUpdaterStatus(payload) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('updater:status', payload);
+    }
+  }
+
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on('checking-for-update', () => {
+    sendUpdaterStatus({ state: 'checking' });
+  });
+  autoUpdater.on('update-available', (info) => {
+    sendUpdaterStatus({ state: 'available', version: info?.version || '' });
+  });
+  autoUpdater.on('update-not-available', (info) => {
+    sendUpdaterStatus({ state: 'not-available', version: info?.version || app.getVersion() });
+  });
+  autoUpdater.on('download-progress', (progress) => {
+    sendUpdaterStatus({ state: 'progress', percent: Math.round(progress?.percent || 0) });
+  });
+  autoUpdater.on('update-downloaded', (info) => {
+    sendUpdaterStatus({ state: 'downloaded', version: info?.version || '' });
+  });
+  autoUpdater.on('error', (err) => {
+    sendUpdaterStatus({ state: 'error', message: err?.message || 'Erro ao verificar atualizações.' });
+  });
+
+  ipcMain.handle('updater:get-version', () => ({
+    version: app.getVersion(),
+    isPackaged: app.isPackaged
+  }));
+
+  ipcMain.handle('updater:check', async () => {
+    if (!app.isPackaged) {
+      return { devMode: true, version: app.getVersion() };
+    }
+    try {
+      await autoUpdater.checkForUpdates();
+      return { started: true };
+    } catch (err) {
+      return { error: err?.message || 'Falha ao verificar atualizações.' };
+    }
+  });
+
+  ipcMain.handle('updater:install', () => {
+    if (app.isPackaged) {
+      autoUpdater.quitAndInstall();
+    }
+  });
 
   ipcMain.handle('config:load', () => loadConfig());
   ipcMain.handle('config:save', (_event, cfg) => saveConfig(cfg));
@@ -389,72 +607,190 @@ app.whenReady().then(async () => {
     const rawName = String(payload?.playlistName || '').trim();
     const tabLabel = String(payload?.tabLabel || 'Playlist').replace(/[<>:"/\\|?*]+/g, '');
     const safePlaylistName = rawName.replace(/[<>:"/\\|?*]+/g, '').trim();
-    const defaultName = safePlaylistName ? `${safePlaylistName}.json` : `SoundGrid-${tabLabel}-backup.json`;
+    const defaultName = safePlaylistName ? `${safePlaylistName}.json` : `SoundGrid - ${tabLabel}.json`;
+    const backupDir = getDocumentsBackupDir();
     const result = await dialog.showSaveDialog(mainWindow, {
       title: 'Salvar backup da playlist',
-      defaultPath: defaultName,
+      defaultPath: path.join(backupDir, defaultName),
       filters: [{ name: 'Playlist SoundGrid (*.json)', extensions: ['json'] }]
     });
     if (result.canceled || !result.filePath) return { canceled: true };
 
-    const pads = Array.isArray(payload?.pads)
-      ? Array.from({ length: MAX_PAD_COUNT }, (_, idx) => stripTransientPadFields(normalizePadItem(payload.pads[idx])))
-      : Array.from({ length: MAX_PAD_COUNT }, () => null);
-
-    const backup = {
-      app: 'SoundGrid',
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      tabId: String(payload?.tabId || 'musicas'),
-      playlistName: rawName || path.basename(result.filePath, path.extname(result.filePath)),
-      padCount: payload?.padCount === MAX_PAD_COUNT ? MAX_PAD_COUNT : DEFAULT_PAD_COUNT,
-      order: Array.isArray(payload?.order) ? payload.order.filter((n) => Number.isInteger(n) && n >= 0 && n < MAX_PAD_COUNT) : [],
-      pads
-    };
-
+    const fallbackName = path.basename(result.filePath, path.extname(result.filePath));
+    const backup = buildPlaylistBackupObject(payload, fallbackName);
     fs.writeFileSync(result.filePath, JSON.stringify(backup, null, 2), 'utf8');
     return { canceled: false, filePath: result.filePath };
   });
 
   ipcMain.handle('playlist:import', async () => {
+    const backupDir = getDocumentsBackupDir();
     const result = await dialog.showOpenDialog(mainWindow, {
       title: 'Carregar backup de playlist',
+      defaultPath: backupDir,
       properties: ['openFile'],
-      filters: [{ name: 'Playlist SoundGrid (*.json)', extensions: ['json'] }]
+      filters: [{ name: 'Playlist ou Pacote SoundGrid (*.json, *.zip)', extensions: ['json', 'zip'] }]
     });
     if (result.canceled || result.filePaths.length === 0) return { canceled: true };
 
+    const pickedPath = result.filePaths[0];
     try {
-      const content = fs.readFileSync(result.filePaths[0], 'utf8');
-      const parsed = JSON.parse(content);
-      if (!parsed || !Array.isArray(parsed.pads)) {
-        return { canceled: false, error: 'Arquivo não é um backup válido do SoundGrid.' };
+      if (pickedPath.toLowerCase().endsWith('.zip')) {
+        const pkgName = slugifyPlaylistId(path.basename(pickedPath, '.zip'));
+        const extractDir = path.join(app.getPath('userData'), 'imported-packages', `${pkgName}-${Date.now()}`);
+        fs.mkdirSync(extractDir, { recursive: true });
+        const escapedZip = pickedPath.replace(/'/g, "''");
+        const escapedDest = extractDir.replace(/'/g, "''");
+        await runPowerShell(`Expand-Archive -LiteralPath '${escapedZip}' -DestinationPath '${escapedDest}' -Force`);
+
+        const jsonPath = path.join(extractDir, 'playlist.json');
+        if (!fs.existsSync(jsonPath)) {
+          return { canceled: false, error: 'Pacote ZIP inválido (playlist.json não encontrado).' };
+        }
+        const rawJson = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+        if (Array.isArray(rawJson.pads)) {
+          rawJson.pads = rawJson.pads.map((p) => {
+            if (p && p.bundledRelPath) {
+              const absAudio = path.join(extractDir, p.bundledRelPath);
+              return { ...p, filePath: absAudio };
+            }
+            return p;
+          });
+        }
+        const parsed = parsePlaylistBackupContent(JSON.stringify(rawJson), path.basename(pickedPath, '.zip'));
+        if (parsed.error) return { canceled: false, error: parsed.error };
+        return { canceled: false, filePath: pickedPath, ...parsed };
       }
 
-      const pads = Array.from({ length: MAX_PAD_COUNT }, (_, idx) => normalizePadItem(parsed.pads[idx]));
-      const hasHighPads = pads.slice(DEFAULT_PAD_COUNT).some(Boolean);
-      const padCount = parsed.padCount === MAX_PAD_COUNT || hasHighPads ? MAX_PAD_COUNT : DEFAULT_PAD_COUNT;
-      const order = Array.isArray(parsed.order)
-        ? parsed.order.filter((n) => Number.isInteger(n) && n >= 0 && n < MAX_PAD_COUNT && Boolean(pads[n]))
-        : [];
-
-      const fileBaseName = path.basename(result.filePaths[0], path.extname(result.filePaths[0]));
-      const playlistName =
-        typeof parsed.playlistName === 'string' && parsed.playlistName.trim()
-          ? parsed.playlistName.trim().slice(0, 40)
-          : fileBaseName.slice(0, 40);
-
-      return {
-        canceled: false,
-        filePath: result.filePaths[0],
-        playlistName,
-        pads,
-        order,
-        padCount
-      };
-    } catch (err) {
+      const content = fs.readFileSync(pickedPath, 'utf8');
+      const fileBaseName = path.basename(pickedPath, path.extname(pickedPath));
+      const parsed = parsePlaylistBackupContent(content, fileBaseName);
+      if (parsed.error) return { canceled: false, error: parsed.error };
+      return { canceled: false, filePath: pickedPath, ...parsed };
+    } catch {
       return { canceled: false, error: 'Não foi possível ler o arquivo de backup.' };
     }
+  });
+
+  ipcMain.handle('playlist:export-zip', async (_event, payload) => {
+    const rawName = String(payload?.playlistName || '').trim();
+    const tabLabel = String(payload?.tabLabel || 'Playlist').replace(/[<>:"/\\|?*]+/g, '');
+    const safeName = rawName.replace(/[<>:"/\\|?*]+/g, '').trim() || `SoundGrid - ${tabLabel}`;
+    const backupDir = getDocumentsBackupDir();
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Exportar pacote completo com músicas (.zip)',
+      defaultPath: path.join(backupDir, `${safeName}.zip`),
+      filters: [{ name: 'Pacote ZIP (*.zip)', extensions: ['zip'] }]
+    });
+    if (result.canceled || !result.filePath) return { canceled: true };
+
+    const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'soundgrid-zip-'));
+    const audioDir = path.join(stageDir, 'audio');
+    fs.mkdirSync(audioDir, { recursive: true });
+
+    try {
+      const backup = buildPlaylistBackupObject(payload, safeName);
+      let copiedFiles = 0;
+      const usedNames = new Set();
+
+      backup.pads = backup.pads.map((pad, idx) => {
+        if (!pad || pad.sourceType === 'youtube' || !pad.filePath || !fs.existsSync(pad.filePath)) {
+          return pad;
+        }
+        let base = path.basename(pad.filePath);
+        if (usedNames.has(base.toLowerCase())) {
+          const ext = path.extname(base);
+          const stem = path.basename(base, ext);
+          base = `${stem}-${idx + 1}${ext}`;
+        }
+        usedNames.add(base.toLowerCase());
+        fs.copyFileSync(pad.filePath, path.join(audioDir, base));
+        copiedFiles++;
+        return { ...pad, bundledRelPath: path.join('audio', base) };
+      });
+
+      fs.writeFileSync(path.join(stageDir, 'playlist.json'), JSON.stringify(backup, null, 2), 'utf8');
+      if (fs.existsSync(result.filePath)) fs.unlinkSync(result.filePath);
+
+      const escapedStage = path.join(stageDir, '*').replace(/'/g, "''");
+      const escapedZip = result.filePath.replace(/'/g, "''");
+      await runPowerShell(`Compress-Archive -Path '${escapedStage}' -DestinationPath '${escapedZip}' -Force`);
+
+      return { canceled: false, filePath: result.filePath, copiedFiles };
+    } catch (err) {
+      return { canceled: false, error: `Falha ao gerar pacote ZIP: ${err.message}` };
+    } finally {
+      fs.rmSync(stageDir, { recursive: true, force: true });
+    }
+  });
+
+  ipcMain.handle('files:relocate-folder', async (_event, currentConfig) => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Selecionar nova pasta das músicas',
+      properties: ['openDirectory']
+    });
+    if (result.canceled || result.filePaths.length === 0) return { canceled: true };
+
+    const fileIndex = indexFilesInDirectory(result.filePaths[0]);
+    const normalized = normalizeConfig(currentConfig);
+    let updatedCount = 0;
+    let remainingMissing = 0;
+
+    for (const id of TAB_IDS) {
+      normalized.tabs[id] = normalized.tabs[id].map((pad) => {
+        if (!pad || pad.sourceType === 'youtube' || !pad.missing) return pad;
+        const base = path.basename(pad.filePath).toLowerCase();
+        const foundPath = fileIndex.get(base);
+        if (foundPath && fs.existsSync(foundPath)) {
+          updatedCount++;
+          return {
+            ...pad,
+            filePath: foundPath,
+            fileUrl: pathToFileURL(foundPath).href,
+            missing: false
+          };
+        }
+        remainingMissing++;
+        return pad;
+      });
+    }
+
+    const saved = saveConfig(normalized);
+    return { canceled: false, updatedCount, remainingMissing, config: saved };
+  });
+
+  ipcMain.handle('playlists:list', () => listSavedPlaylists());
+
+  ipcMain.handle('playlists:save-named', (_event, payload) => {
+    const rawName = String(payload?.playlistName || '').trim();
+    if (!rawName) return { error: 'Informe um nome para a playlist antes de salvar.' };
+    const id = slugifyPlaylistId(rawName);
+    const filePath = path.join(getPlaylistsDir(), `${id}.json`);
+    const tmpPath = `${filePath}.tmp`;
+    const backup = buildPlaylistBackupObject(payload, rawName);
+    fs.writeFileSync(tmpPath, JSON.stringify(backup, null, 2), 'utf8');
+    fs.renameSync(tmpPath, filePath);
+    return { id, playlistName: backup.playlistName, list: listSavedPlaylists() };
+  });
+
+  ipcMain.handle('playlists:load-named', (_event, id) => {
+    const safeId = slugifyPlaylistId(id);
+    const filePath = path.join(getPlaylistsDir(), `${safeId}.json`);
+    if (!fs.existsSync(filePath)) {
+      return { error: 'Playlist salva não encontrada.' };
+    }
+    try {
+      const content = fs.readFileSync(filePath, 'utf8');
+      return parsePlaylistBackupContent(content, safeId);
+    } catch {
+      return { error: 'Não foi possível carregar a playlist salva.' };
+    }
+  });
+
+  ipcMain.handle('playlists:delete-named', (_event, id) => {
+    const safeId = slugifyPlaylistId(id);
+    const filePath = path.join(getPlaylistsDir(), `${safeId}.json`);
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    return { list: listSavedPlaylists() };
   });
 
   createWindow();

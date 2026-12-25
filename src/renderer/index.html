@@ -23,9 +23,25 @@
     </div>
 
     <div class="playlist-controls" aria-label="Controles de playlist">
-      <button id="btn-play-all" class="btn btn-primary btn-playlist-icon" type="button" title="Tocar todos em sequência" aria-label="Tocar todos em sequência">
+      <button id="btn-prev-track" class="btn btn-ghost btn-playlist-icon" type="button" title="Música anterior" aria-label="Música anterior">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="19 20 9 12 19 4 19 20"></polygon>
+          <line x1="5" y1="19" x2="5" y2="5"></line>
+        </svg>
+      </button>
+      <button id="btn-play-all" class="btn btn-primary btn-playlist-icon" type="button" title="Tocar todos em sequência (clique direito: alternar modo contínuo)" aria-label="Tocar todos em sequência">
+        <svg id="icon-play-normal" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <polygon points="6 4 20 12 6 20 6 4"></polygon>
+        </svg>
+        <svg id="icon-play-continuous" class="is-hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="4 5 12 12 4 19 4 5"></polygon>
+          <polygon points="13 5 21 12 13 19 13 5"></polygon>
+        </svg>
+      </button>
+      <button id="btn-next-track" class="btn btn-ghost btn-playlist-icon" type="button" title="Próxima música" aria-label="Próxima música">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="5 4 15 12 5 20 5 4"></polygon>
+          <line x1="19" y1="5" x2="19" y2="19"></line>
         </svg>
       </button>
       <button id="btn-play-order" class="btn btn-accent btn-playlist-icon" type="button" title="Tocar na ordem personalizada" aria-label="Tocar na ordem personalizada">
@@ -101,9 +117,13 @@
   <nav class="tabs-bar" aria-label="Abas de áudio">
     <div id="tabs-list" class="tabs-list"></div>
     <div class="tabs-right">
-      <div class="tabs-hint">
-        Clique esquerdo: tocar / adicionar &nbsp;•&nbsp; Clique direito: ordem (#1, #2...) &nbsp;•&nbsp; ✎: arquivo ou YouTube
-      </div>
+      <input id="grid-search-input" class="grid-search-input" type="search" placeholder="Buscar na aba..." title="Filtrar quadrados pelo nome da música ou artista" aria-label="Buscar música na aba" />
+      <select id="saved-playlists-select" class="saved-playlists-select" title="Carregar playlist salva na lista rápida" aria-label="Playlists salvas">
+        <option value="">Músicas</option>
+      </select>
+      <button id="btn-save-profile" class="btn btn-ghost btn-sm backup-btn" type="button" title="Salvar playlist atual na lista rápida" aria-label="Salvar playlist atual na lista rápida">
+        ★
+      </button>
       <button id="btn-backup-save" class="btn btn-ghost btn-sm backup-btn" type="button" title="Salvar backup desta playlist" aria-label="Salvar backup desta playlist">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
@@ -141,83 +161,278 @@
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <!-- Modal de Configurações -->
-  <dialog id="settings-dialog" closedby="any" aria-labelledby="settings-title">
+  <dialog id="settings-dialog" class="settings-dialog" closedby="any" aria-labelledby="settings-title">
     <div class="modal-header">
       <h1 id="settings-title">Configurações</h1>
       <button type="button" class="btn-close" data-close-dialog="settings-dialog" aria-label="Fechar">✕</button>
     </div>
-    <div class="modal-body">
-      <section class="settings-section">
-        <h2>Abas disponíveis</h2>
-        <p class="section-desc">
-          Ligue ou desligue os botões abaixo para escolher quais abas ficam visíveis na tela principal.
-        </p>
-        <div id="tabs-toggles" class="toggle-list"></div>
-      </section>
+    <div class="settings-layout">
+      <aside class="settings-sidebar" aria-label="Seções de configurações">
+        <button type="button" class="settings-nav-btn is-active" data-settings-tab="abas">Abas e Sistema</button>
+        <button type="button" class="settings-nav-btn" data-settings-tab="aparencia">Aparência e Grade</button>
+        <button type="button" class="settings-nav-btn" data-settings-tab="reproducao">Reprodução e Fila</button>
+        <button type="button" class="settings-nav-btn" data-settings-tab="audio">Áudio e Efeitos</button>
+        <button type="button" class="settings-nav-btn" data-settings-tab="ajuda">Como Usar</button>
+      </aside>
 
-      <section class="settings-section">
-        <h2>Reprodução</h2>
-        <label class="switch-row">
-          <div>
-            <strong>Modo faixa única em Músicas e Trilhas</strong>
-            <small>Ao clicar em outra música, para/faz fade da anterior automaticamente.</small>
-          </div>
-          <input id="setting-single-track" type="checkbox" class="switch-input" />
-        </label>
-        <label class="switch-row">
-          <div>
-            <strong>Normalizar volume entre músicas locais</strong>
-            <small>Equilibra faixas baixas e altas automaticamente preservando a dinâmica original.</small>
-          </div>
-          <input id="setting-normalize-audio" type="checkbox" class="switch-input" />
-        </label>
-      </section>
+      <div class="settings-content">
+        <div class="settings-pane is-active" data-settings-pane="abas">
+          <section class="settings-card">
+            <h2>Abas disponíveis</h2>
+            <p class="section-desc">
+              Ligue ou desligue os botões abaixo para escolher quais abas ficam visíveis na tela principal.
+            </p>
+            <div id="tabs-toggles" class="toggle-list"></div>
+          </section>
 
-      <section class="settings-section">
-        <h2>Exibição nos quadrados</h2>
-        <label class="switch-row" for="setting-bold-focus">
-          <div>
-            <strong>Destaque em negrito</strong>
-            <small>Escolha se o nome do cantor/banda ou o nome da música fica em negrito.</small>
-          </div>
-          <select id="setting-bold-focus">
-            <option value="artist">Cantor / Banda em negrito</option>
-            <option value="title">Nome da música em negrito</option>
-          </select>
-        </label>
-        <label class="switch-row">
-          <div>
-            <strong>Cores aleatórias ao adicionar músicas</strong>
-            <small>Sorteia uma cor automática ao adicionar novos quadrados (você ainda pode editar depois).</small>
-          </div>
-          <input id="setting-random-colors" type="checkbox" class="switch-input" />
-        </label>
-        <div>
-          <button id="btn-randomize-colors" type="button" class="btn btn-ghost btn-sm">
-            Sortear cores nos quadrados atuais
-          </button>
+          <section class="settings-card">
+            <h2>Atualizações do SoundGrid</h2>
+            <p class="section-desc">
+              Versão atual: <strong id="app-version-label">1.0.0</strong> • Repositório: <code>robsonmgomes/SoundGrid</code>
+            </p>
+            <div class="settings-actions-row">
+              <button id="btn-check-updates" type="button" class="btn btn-primary btn-sm">
+                Verificar atualizações
+              </button>
+              <button id="btn-install-update" type="button" class="btn btn-accent btn-sm is-hidden">
+                Reiniciar e atualizar agora
+              </button>
+            </div>
+            <div id="updater-status-box" class="export-status-box is-hidden" aria-live="polite">
+              <div class="export-progress-track">
+                <div id="updater-progress-bar" class="export-progress-bar"></div>
+              </div>
+              <span id="updater-status-text" class="export-status-text"></span>
+            </div>
+          </section>
+
+          <section class="settings-card">
+            <h2>Armazenamento e Portabilidade</h2>
+            <p class="section-desc">
+              Suas músicas permanecem nas pastas originais do computador; apenas os atalhos, playlists e configurações são salvos em arquivo local.
+            </p>
+            <div class="settings-actions-row">
+              <button id="btn-open-data-folder" type="button" class="btn btn-ghost">
+                Abrir pasta de configuração
+              </button>
+              <button id="btn-relocate-folder" type="button" class="btn btn-ghost">
+                Relocalizar pasta de músicas...
+              </button>
+              <button id="btn-export-zip" type="button" class="btn btn-ghost">
+                Exportar pacote completo (.zip)
+              </button>
+            </div>
+            <div id="export-zip-status" class="export-status-box is-hidden" aria-live="polite">
+              <div class="export-progress-track">
+                <div id="export-zip-bar" class="export-progress-bar"></div>
+              </div>
+              <span id="export-zip-text" class="export-status-text"></span>
+            </div>
+          </section>
         </div>
-      </section>
 
-      <section class="settings-section">
-        <h2>Saída de áudio</h2>
-        <div class="output-row">
-          <select id="audio-output-select" aria-label="Dispositivo de saída de áudio">
-            <option value="default">Padrão do sistema</option>
-          </select>
-          <button id="btn-test-output" type="button" class="btn btn-ghost">Testar saída</button>
+        <div class="settings-pane" data-settings-pane="aparencia">
+          <section class="settings-card">
+            <h2>Tema e Exibição nos quadrados</h2>
+            <label class="switch-row" for="setting-theme">
+              <div>
+                <strong>Tema visual</strong>
+                <small>Escolha a paleta de cores da interface do SoundGrid.</small>
+              </div>
+              <select id="setting-theme">
+                <option value="dark">Escuro Clássico</option>
+                <option value="studio">Azul Estúdio</option>
+                <option value="contrast">Alto Contraste</option>
+              </select>
+            </label>
+            <label class="switch-row" for="setting-bold-focus">
+              <div>
+                <strong>Destaque em negrito</strong>
+                <small>Escolha se o nome do cantor/banda ou o nome da música fica em negrito.</small>
+              </div>
+              <select id="setting-bold-focus">
+                <option value="artist">Cantor / Banda em negrito</option>
+                <option value="title">Nome da música em negrito</option>
+              </select>
+            </label>
+            <label class="switch-row">
+              <div>
+                <strong>Cores aleatórias ao adicionar músicas</strong>
+                <small>Aplica cores distintas sem repetir nos quadrados vizinhos (você ainda pode editar depois).</small>
+              </div>
+              <input id="setting-random-colors" type="checkbox" class="switch-input" />
+            </label>
+            <div>
+              <button id="btn-randomize-colors" type="button" class="btn btn-ghost btn-sm">
+                Sortear cores nos quadrados atuais
+              </button>
+            </div>
+          </section>
         </div>
-      </section>
 
-      <section class="settings-section">
-        <h2>Armazenamento no PC</h2>
-        <p class="section-desc">
-          Suas músicas permanecem nas pastas originais do computador; apenas os atalhos e configurações são salvos em arquivo local.
-        </p>
-        <button id="btn-open-data-folder" type="button" class="btn btn-ghost">
-          Abrir pasta de configuração
-        </button>
-      </section>
+        <div class="settings-pane" data-settings-pane="reproducao">
+          <section class="settings-card">
+            <h2>Comportamento da fila e controles</h2>
+            <label class="switch-row">
+              <div>
+                <strong>Modo faixa única em Músicas e Trilhas</strong>
+                <small>Ao clicar em outra música, para/faz fade da anterior automaticamente.</small>
+              </div>
+              <input id="setting-single-track" type="checkbox" class="switch-input" />
+            </label>
+            <label class="switch-row">
+              <div>
+                <strong>Atalhos de teclado nos quadrados</strong>
+                <small>Dispare os primeiros 29 quadrados usando as teclas 1–0, Q–P e A–L.</small>
+              </div>
+              <input id="setting-keyboard-shortcuts" type="checkbox" class="switch-input" />
+            </label>
+            <label class="switch-row">
+              <div>
+                <strong>Suporte a controladora MIDI</strong>
+                <small id="midi-status">Notas MIDI (C2+) disparam quadrados e CC7 controla o volume master.</small>
+              </div>
+              <input id="setting-midi-enabled" type="checkbox" class="switch-input" />
+            </label>
+          </section>
+
+          <section class="settings-card">
+            <h2>Transições e Pontos Cue</h2>
+            <label class="switch-row">
+              <div>
+                <strong>Crossfade entre faixas nas filas</strong>
+                <small>Inicia a próxima música suavemente antes de a atual terminar (Tocar Todos / Ordem / Aleatória).</small>
+              </div>
+              <input id="setting-crossfade" type="checkbox" class="switch-input" />
+            </label>
+            <label class="switch-row sub-setting" for="setting-crossfade-seconds">
+              <div>
+                <strong>Duração do Crossfade</strong>
+                <small>Tempo de sobreposição suave entre uma faixa e a seguinte.</small>
+              </div>
+              <select id="setting-crossfade-seconds">
+                <option value="1">1 segundo</option>
+                <option value="2">2 segundos</option>
+                <option value="3" selected>3 segundos</option>
+                <option value="5">5 segundos</option>
+              </select>
+            </label>
+            <label class="switch-row">
+              <div>
+                <strong>Pontos de início e fim (Cue In / Cue Out)</strong>
+                <small>Habilita no editor do quadrado (✎) o segundo inicial e final da reprodução.</small>
+              </div>
+              <input id="setting-cue-points" type="checkbox" class="switch-input" />
+            </label>
+          </section>
+        </div>
+
+        <div class="settings-pane" data-settings-pane="audio">
+          <section class="settings-card">
+            <h2>Saída e Nivelamento</h2>
+            <div class="output-row">
+              <select id="audio-output-select" aria-label="Dispositivo de saída de áudio">
+                <option value="default">Padrão do sistema</option>
+              </select>
+              <button id="btn-test-output" type="button" class="btn btn-ghost">Testar saída</button>
+            </div>
+            <label class="switch-row">
+              <div>
+                <strong>Normalizar volume entre músicas locais</strong>
+                <small>Equilibra faixas baixas e altas automaticamente preservando a dinâmica original.</small>
+              </div>
+              <input id="setting-normalize-audio" type="checkbox" class="switch-input" />
+            </label>
+          </section>
+
+          <section class="settings-card">
+            <h2>Ducking (Atenuação automática)</h2>
+            <label class="switch-row">
+              <div>
+                <strong>Atenuar músicas ao tocar SFX / FX / Vinhetas</strong>
+                <small>Reduz o volume de Músicas e Trilhas enquanto um efeito ou vinheta estiver tocando.</small>
+              </div>
+              <input id="setting-ducking" type="checkbox" class="switch-input" />
+            </label>
+            <label class="switch-row sub-setting" for="setting-ducking-percent">
+              <div>
+                <strong>Nível de atenuação</strong>
+                <small>Volume para o qual a música de fundo é reduzida durante o efeito.</small>
+              </div>
+              <select id="setting-ducking-percent">
+                <option value="20">20%</option>
+                <option value="35" selected>35%</option>
+                <option value="50">50%</option>
+                <option value="70">70%</option>
+              </select>
+            </label>
+          </section>
+
+          <section class="settings-card">
+            <h2>Equalizador (3 Bandas — Arquivos Locais)</h2>
+            <label class="switch-row">
+              <div>
+                <strong>Ativar Equalizador</strong>
+                <small>Ajusta Grave, Médio e Agudo em tempo real no barramento de áudio local.</small>
+              </div>
+              <input id="setting-eq-enabled" type="checkbox" class="switch-input" />
+            </label>
+            <div id="eq-controls" class="eq-grid">
+              <label class="eq-band" for="setting-eq-bass">
+                <span>Grave <strong id="eq-bass-val">0 dB</strong></span>
+                <input id="setting-eq-bass" type="range" min="-12" max="12" step="1" value="0" />
+              </label>
+              <label class="eq-band" for="setting-eq-mid">
+                <span>Médio <strong id="eq-mid-val">0 dB</strong></span>
+                <input id="setting-eq-mid" type="range" min="-12" max="12" step="1" value="0" />
+              </label>
+              <label class="eq-band" for="setting-eq-treble">
+                <span>Agudo <strong id="eq-treble-val">0 dB</strong></span>
+                <input id="setting-eq-treble" type="range" min="-12" max="12" step="1" value="0" />
+              </label>
+              <button id="btn-eq-reset" type="button" class="btn btn-ghost btn-sm">Zerar EQ</button>
+            </div>
+          </section>
+        </div>
+
+        <div class="settings-pane" data-settings-pane="ajuda">
+          <section class="settings-card">
+            <h2>Quadrados e Arquivos</h2>
+            <p class="section-desc">
+              <strong>Clique esquerdo em quadrado vazio:</strong> seleciona uma ou várias músicas do computador em sequência.
+            </p>
+            <p class="section-desc">
+              <strong>Arrastar e soltar:</strong> arraste músicas do Windows Explorer ou links do YouTube para os quadrados, ou arraste um quadrado sobre outro para trocar de posição.
+            </p>
+            <p class="section-desc">
+              <strong>Ícone ✎ e ✕:</strong> edite nome, cor, volume, loop, link do YouTube e Cue In/Out no <strong>✎</strong>, ou remova rapidamente no <strong>✕</strong>.
+            </p>
+          </section>
+
+          <section class="settings-card">
+            <h2>Reprodução e Filas</h2>
+            <p class="section-desc">
+              <strong>Clique direito no quadrado:</strong> define ou remove a ordem personalizada (<strong>#1, #2, #3...</strong>).
+            </p>
+            <p class="section-desc">
+              <strong>Clique direito no botão Play (▶):</strong> alterna o <strong>Modo Contínuo</strong> (botão arredondado), tocando uma faixa após a outra automaticamente.
+            </p>
+            <p class="section-desc">
+              <strong>Barra de progresso:</strong> clique sobre a linha de progresso de um quadrado tocando para ir direto ao trecho desejado.
+            </p>
+          </section>
+
+          <section class="settings-card">
+            <h2>Atalhos e Backups</h2>
+            <p class="section-desc">
+              <strong>Teclado:</strong> use <strong>1–0</strong>, <strong>Q–P</strong> e <strong>A–L</strong> para disparar os primeiros 29 quadrados e <strong>Esc</strong> para parar tudo (<strong>STOP ALL</strong>).
+            </p>
+            <p class="section-desc">
+              <strong>Backups:</strong> os backups ficam salvos na pasta <strong>Documentos\SoundGrid</strong> (em formato <code>.json</code> ou pacote completo <code>.zip</code> com as músicas).
+            </p>
+          </section>
+        </div>
+      </div>
     </div>
     <div class="modal-footer">
       <button type="button" class="btn btn-primary" data-close-dialog="settings-dialog" autofocus>Concluir</button>
@@ -272,6 +487,17 @@
         <span>Repetir esta música em loop contínuo</span>
         <input id="pad-loop-input" type="checkbox" class="switch-input" />
       </label>
+
+      <div id="pad-cue-group" class="cue-row">
+        <div class="form-group">
+          <label for="pad-cue-in-input">Cue In (início em seg)</label>
+          <input id="pad-cue-in-input" type="number" min="0" step="0.5" value="0" />
+        </div>
+        <div class="form-group">
+          <label for="pad-cue-out-input">Cue Out (fim em seg, 0 = normal)</label>
+          <input id="pad-cue-out-input" type="number" min="0" step="0.5" value="0" />
+        </div>
+      </div>
 
       <div class="modal-footer modal-footer-between">
         <button id="btn-pad-remove" type="button" class="btn btn-danger">Remover música</button>
