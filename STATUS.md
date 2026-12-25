@@ -1,6 +1,6 @@
 # Status Atual do Projeto — SoundGrid
 
-**Versão:** `1.1.0`  
+**Versão:** `1.1.1`  
 **Stack:** Electron `^35.1.5` • `electron-builder` `^26.0.12` • `electron-updater` • HTML/CSS/JS puro  
 **Diretório:** `G:\SoundGrid`  
 **Repositório:** `https://github.com/robsonmgomes/SoundGrid`
@@ -49,6 +49,12 @@
 - [x] **Salvar silencioso** (clique esquerdo) e **Salvar Como** com modal (clique direito no disquete).
 - [x] **Modo Bloqueio ao Vivo** (`🔓 / 🔒`), **Pausa/Retomar** (`⏸`), indicador de **Já Tocada** (`✓`) e **Pré-escuta no fone (PFL)** (`🎧` / `Alt + Clique`).
 - [x] Relógio em tempo real no rodapé, barra de progresso ao exportar `.zip` e seção **Como Usar** em Configurações.
+
+### Endurecimento & Correções de Auditoria (v1.1.1)
+- [x] Substituição de PowerShell por `adm-zip` (Node.js puro) com proteção contra *Path Traversal* e whitelist de extensões na importação `.zip`.
+- [x] Segurança Electron: Content Security Policy (CSP), bloqueio de navegação externa (`will-navigate` / `setWindowOpenHandler`) e validação de `event.origin` no `postMessage`.
+- [x] Fila serializada de escrita em `saveConfig`, debounce em sliders/MIDI `CC7`, cache LRU (50 faixas / 50 MB) no normalizador e correção do salto de volume Ducking × Fade.
+- [x] Persistência de `customOrders` (`#1, #2...`) e `continuousPlay`, tokens anti-race-condition no `playPad`, modal HTML no lugar de `confirm()`, `"releaseType": "release"` no `package.json` e relatórios da auditoria salvos em `AUDITORIA_SOUNDGRID_V1.1.0/`.
 
 ## Limitações Conhecidas
 

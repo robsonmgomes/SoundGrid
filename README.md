@@ -18,7 +18,7 @@ Player de playlists locais e botoneira (*cartwall*) desktop desenvolvido em **El
   - **Crossfade** entre faixas, **Modo Ducking** (atenua músicas ao tocar SFX/FX/Vinhetas), **Equalizador 3 bandas**, **Normalizador de volume**, seleção de dispositivo de saída (`setSinkId`) e 3 **temas visuais**.
   - Atalhos de teclado (`1–0`, `Q–P`, `A–L`), controladora **MIDI** e teclas de mídia.
 - **Backups e Atualizações:**
-  - Crie novas playlists em 1 clique (`+ Nova`), salve silenciosamente no disquete (ou **Salvar Como** com clique direito), alterne ou exclua playlists na lista rápida (integrada com `Documentos\SoundGrid`) e exporte/importe pacotes completos `.zip` com barra de progresso.
+  - Salve playlists na lista rápida, ou crie novas playlists em 1 clique (`+ Nova`), salve silenciosamente no disquete (ou **Salvar Como** com clique direito), alterne ou exclua playlists na lista rápida (integrada com `Documentos\SoundGrid`) e exporte/importe pacotes completos `.zip` (via `adm-zip` com validação de segurança e barra de progresso).
   - Verificação de atualizações integrada via **GitHub Releases** (`electron-updater`).
 
 ## Scripts
@@ -36,4 +36,4 @@ npm run build
 
 ## Documentação
 
-Consulte [DOCUMENTACAO.md](DOCUMENTACAO.md) para detalhes de arquitetura, IPC, formato de arquivos de backup, atalhos e fluxo de release automático no GitHub.
+Consulte [DOCUMENTACAO.md](DOCUMENTACAO.md) para detalhes de arquitetura, IPC, formato de arquivos de backup, atalhos e fluxo de release automático no GitHub, e [STATUS.md](STATUS.md) para o status atual (`v1.1.1`).
