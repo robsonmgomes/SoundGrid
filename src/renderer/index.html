@@ -98,14 +98,18 @@
 
     <div class="master-controls">
       <div class="volume-stack">
-        <label class="volume-control" for="master-volume" title="Volume principal">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-          </svg>
-          <input id="master-volume" type="range" min="0" max="100" value="100" />
+        <div class="volume-control" title="Volume principal">
+          <button id="btn-mute-master" type="button" class="btn-mute-icon" title="Mutar som principal" aria-label="Mutar som principal" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path class="vol-wave" d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              <line class="vol-mute-x" x1="22" y1="9" x2="16" y2="15"></line>
+              <line class="vol-mute-x" x1="16" y1="9" x2="22" y2="15"></line>
+            </svg>
+          </button>
+          <input id="master-volume" type="range" min="0" max="100" value="100" aria-label="Volume principal" />
           <span id="master-volume-value" class="value-label">100%</span>
-        </label>
+        </div>
         <div id="vu-meter" class="vu-meter" aria-hidden="true"></div>
       </div>
 
@@ -203,6 +207,19 @@
               Ligue ou desligue os botões abaixo para escolher quais abas ficam visíveis na tela principal.
             </p>
             <div id="tabs-toggles" class="toggle-list"></div>
+          </section>
+
+          <section class="settings-card">
+            <h2>Janela e Bandeja do Sistema</h2>
+            <p class="section-desc">
+              Defina o comportamento ao clicar no botão fechar (X) da janela principal.
+            </p>
+            <div class="toggle-list">
+              <label class="toggle-item">
+                <input type="checkbox" id="setting-minimize-to-tray" />
+                <span>Continuar aberto e minimizar para a bandeja (systray) ao clicar no X</span>
+              </label>
+            </div>
           </section>
 
           <section class="settings-card">

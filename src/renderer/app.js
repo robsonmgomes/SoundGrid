@@ -80,6 +80,7 @@ const playbackStatusEl = document.getElementById('playback-status');
 const liveClockEl = document.getElementById('live-clock');
 const connectionStatusWrapEl = document.getElementById('connection-status-wrap');
 const connectionStatusEl = document.getElementById('connection-status');
+const btnMuteMaster = document.getElementById('btn-mute-master');
 const masterVolumeEl = document.getElementById('master-volume');
 const masterVolumeValueEl = document.getElementById('master-volume-value');
 const vuMeterEl = document.getElementById('vu-meter');
@@ -105,6 +106,7 @@ const tabsTogglesEl = document.getElementById('tabs-toggles');
 const singleTrackCheckbox = document.getElementById('setting-single-track');
 const normalizeAudioCheckbox = document.getElementById('setting-normalize-audio');
 const keyboardShortcutsCheckbox = document.getElementById('setting-keyboard-shortcuts');
+const minimizeToTrayCheckbox = document.getElementById('setting-minimize-to-tray');
 const midiEnabledCheckbox = document.getElementById('setting-midi-enabled');
 const midiStatusEl = document.getElementById('midi-status');
 const themeSelect = document.getElementById('setting-theme');
@@ -2262,6 +2264,9 @@ async function openSettings() {
   singleTrackCheckbox.checked = Boolean(config.singleTrackOnMusicTabs);
   normalizeAudioCheckbox.checked = Boolean(config.normalizeAudio);
   keyboardShortcutsCheckbox.checked = config.keyboardShortcuts !== false;
+  if (minimizeToTrayCheckbox) {
+    minimizeToTrayCheckbox.checked = Boolean(config.minimizeToTray);
+  }
   midiEnabledCheckbox.checked = Boolean(config.midiEnabled);
   themeSelect.value = config.theme || 'dark';
   crossfadeCheckbox.checked = Boolean(config.crossfadeEnabled);
@@ -2630,16 +2635,66 @@ btnGridSize.addEventListener('click', async () => {
   showToast(`Grade ajustada para ${config.padCount} quadrados.`);
 });
 
-masterVolumeEl.addEventListener('input', () => {
-  const val = Number(masterVolumeEl.value) / 100;
+let isMasterMuted = false;
+let volumeBeforeMute = 100;
+
+function updateMuteButtonUI() {
+  if (!btnMuteMaster) return;
+  const muted = isMasterMuted || Number(masterVolumeEl.value) === 0;
+  btnMuteMaster.classList.toggle('is-muted', muted);
+  btnMuteMaster.setAttribute('aria-pressed', String(muted));
+  btnMuteMaster.title = muted ? 'Desmutar som principal' : 'Mutar som principal';
+  btnMuteMaster.setAttribute('aria-label', muted ? 'Desmutar som principal' : 'Mutar som principal');
+}
+
+function applyMasterVolumePercent(pct, persist = true) {
+  const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+  const val = clamped / 100;
+  masterVolumeEl.value = String(clamped);
+  masterVolumeValueEl.textContent = `${clamped}%`;
   config.masterVolume = val;
-  masterVolumeValueEl.textContent = `${masterVolumeEl.value}%`;
   for (const [, p] of activePlayers.entries()) {
     const padData = config.tabs[p.tabId]?.[p.index];
     setPlayerVolume(p, val * (padData?.volume ?? 1));
   }
-  schedulePersistConfig(350);
+  updateMuteButtonUI();
+  if (persist) {
+    schedulePersistConfig(350);
+  }
+}
+
+masterVolumeEl.addEventListener('input', () => {
+  const pct = Number(masterVolumeEl.value);
+  if (pct > 0) {
+    isMasterMuted = false;
+    volumeBeforeMute = pct;
+  } else {
+    isMasterMuted = true;
+  }
+  applyMasterVolumePercent(pct, true);
 });
+
+if (btnMuteMaster) {
+  btnMuteMaster.addEventListener('click', () => {
+    const currentPct = Number(masterVolumeEl.value);
+    if (!isMasterMuted && currentPct > 0) {
+      volumeBeforeMute = currentPct;
+      isMasterMuted = true;
+      applyMasterVolumePercent(0, false);
+    } else {
+      isMasterMuted = false;
+      const restore = volumeBeforeMute > 0 ? volumeBeforeMute : 100;
+      applyMasterVolumePercent(restore, true);
+    }
+  });
+}
+
+if (minimizeToTrayCheckbox) {
+  minimizeToTrayCheckbox.addEventListener('change', async () => {
+    config.minimizeToTray = minimizeToTrayCheckbox.checked;
+    await persistConfig();
+  });
+}
 
 fadeSelectEl.addEventListener('change', async () => {
   config.fadeSeconds = Number(fadeSelectEl.value);
@@ -3221,8 +3276,12 @@ async function bootstrap() {
   }
   queueState.continuous = Boolean(config.continuousPlay);
   updateContinuousPlayUI();
-  masterVolumeEl.value = String(Math.round((config.masterVolume ?? 1) * 100));
+  const initialVolPct = Math.round((config.masterVolume ?? 1) * 100);
+  masterVolumeEl.value = String(initialVolPct);
   masterVolumeValueEl.textContent = `${masterVolumeEl.value}%`;
+  if (initialVolPct > 0) volumeBeforeMute = initialVolPct;
+  isMasterMuted = initialVolPct === 0;
+  updateMuteButtonUI();
   fadeSelectEl.value = String(config.fadeSeconds ?? 2);
   const verInfo = await window.padApi.getAppVersionInfo();
   if (appVersionLabelEl && verInfo?.version) {

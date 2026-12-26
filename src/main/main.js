@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, session, Tray, Menu, nativeImage } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
@@ -200,6 +200,8 @@ function buildAudioMetadata(filePath) {
 }
 
 let mainWindow = null;
+let tray = null;
+let isQuitting = false;
 let ytServer = null;
 let ytHostUrl = '';
 
@@ -345,6 +347,46 @@ function startYouTubeHostServer() {
   });
 }
 
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function ensureTray() {
+  if (tray && !tray.isDestroyed()) return tray;
+  const pngPath = path.join(__dirname, '../assets/icon.png');
+  const icoPath = path.join(__dirname, '../assets/icon.ico');
+  const iconPath = fs.existsSync(pngPath) ? pngPath : icoPath;
+  const img = nativeImage.createFromPath(iconPath);
+  tray = new Tray(img);
+  tray.setToolTip('SoundGrid');
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Abrir SoundGrid', click: () => showMainWindow() },
+      { type: 'separator' },
+      {
+        label: 'Sair do SoundGrid',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        }
+      }
+    ])
+  );
+  tray.on('click', () => showMainWindow());
+  tray.on('double-click', () => showMainWindow());
+  return tray;
+}
+
+function destroyTrayIfUnused() {
+  if (tray && !tray.isDestroyed()) {
+    tray.destroy();
+  }
+  tray = null;
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -367,6 +409,15 @@ function createWindow() {
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
     if (!String(targetUrl || '').startsWith('file://')) {
       event.preventDefault();
+    }
+  });
+
+  mainWindow.on('close', (event) => {
+    const current = loadConfig();
+    if (!isQuitting && current.minimizeToTray) {
+      event.preventDefault();
+      ensureTray();
+      mainWindow.hide();
     }
   });
 
@@ -456,7 +507,15 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('config:load', () => loadConfig());
-  ipcMain.handle('config:save', (_event, cfg) => saveConfig(cfg));
+  ipcMain.handle('config:save', (_event, cfg) => {
+    const saved = saveConfig(cfg);
+    if (saved.minimizeToTray) {
+      ensureTray();
+    } else if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+      destroyTrayIfUnused();
+    }
+    return saved;
+  });
   ipcMain.handle('yt:get-host-url', () => ytHostUrl);
 
   ipcMain.handle('dialog:pick-audio', async (_event, options) => {
@@ -743,7 +802,14 @@ app.whenReady().then(async () => {
   });
 });
 
+app.on('before-quit', () => {
+  isQuitting = true;
+  destroyTrayIfUnused();
+});
+
 app.on('window-all-closed', () => {
+  const current = loadConfig();
+  if (!isQuitting && current.minimizeToTray) return;
   if (process.platform !== 'darwin') app.quit();
 });
 

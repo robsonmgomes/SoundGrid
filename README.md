@@ -15,7 +15,8 @@ Player de playlists locais e botoneira (*cartwall*) desktop desenvolvido em **El
   - **Modo Bloqueio ao Vivo (`🔓 / 🔒`)**, **Pausa/Retomar (`⏸`)**, indicador de **Já Tocada (`✓`)**, **Pré-escuta no fone (PFL / `🎧`)** com isolamento estrito e controle de volume dedicado, barra de progresso clicável (*seek*) e destaque visual do próximo quadrado (`PRÓX.`).
   - **Realocação automática (`autoCompactOnRemove`):** opção para reorganizar os quadrados seguintes automaticamente ao remover uma faixa no meio da grade.
 - **Áudio e Visual:**
-  - Barra de volume de precisão (`280px`) + **VU meter digital de 32 LEDs** quadrados.
+  - Barra de volume de precisão (`280px`) com **botão de mutar/desmutar** no ícone de alto-falante + **VU meter digital de 32 LEDs** quadrados.
+  - **Minimizar para a bandeja (systray):** opção configurável em *Abas e Sistema* para manter o app aberto na bandeja do Windows ao clicar no `X`.
   - **Crossfade** entre faixas, **Modo Ducking** (atenua músicas ao tocar SFX/FX/Vinhetas), **Equalizador 3 bandas**, **Normalizador de volume**, seleção de dispositivo de saída (`setSinkId` com indicação `[1–2]` / `[3–4]` em interfaces Main/Aux) e 3 **temas visuais**.
   - Atalhos de teclado (`1–0`, `Q–P`, `A–L`), controladora **MIDI** e teclas de mídia.
   - **Logs técnicos diários** em arquivo com acesso rápido pela tela de Configurações (*Abrir pasta de logs*).
@@ -41,4 +42,4 @@ npm run build
 
 ## Documentação
 
-Consulte [DOCUMENTACAO.md](DOCUMENTACAO.md) para detalhes de arquitetura, IPC, formato de arquivos de backup, atalhos e fluxo de release automático no GitHub, e [STATUS.md](STATUS.md) para o status atual (`v1.2.1`).
+Consulte [DOCUMENTACAO.md](DOCUMENTACAO.md) para detalhes de arquitetura, IPC, formato de arquivos de backup, atalhos e fluxo de release automático no GitHub, e [STATUS.md](STATUS.md) para o status atual (`v1.2.2`).

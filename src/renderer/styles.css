@@ -213,6 +213,43 @@ body {
   cursor: pointer;
 }
 
+.btn-mute-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.btn-mute-icon:hover {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.btn-mute-icon .vol-mute-x {
+  display: none;
+}
+
+.btn-mute-icon.is-muted {
+  color: var(--accent-red, #ef4444);
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.btn-mute-icon.is-muted .vol-wave {
+  display: none;
+}
+
+.btn-mute-icon.is-muted .vol-mute-x {
+  display: block;
+}
+
 .value-label {
   min-width: 36px;
   text-align: right;

@@ -1,6 +1,6 @@
 # Status Atual do Projeto — SoundGrid
 
-**Versão:** `1.2.1`  
+**Versão:** `1.2.2`  
 **Stack:** Electron `^35.1.5` • `electron-builder` `^26.0.12` • `electron-updater` • HTML/CSS/JS puro  
 **Diretório:** `G:\SoundGrid`  
 **Repositório:** `https://github.com/robsonmgomes/SoundGrid`
@@ -59,6 +59,7 @@
 - [x] **Isolamento estrito do PFL (`pflEnabled`, `pflStrictIsolation`, `pflVolume`):** impede vazamento do PFL na saída principal exigindo saída exclusiva conectada, com controle de volume próprio e rótulos `[1–2]` / `[3–4]` nos seletores de saídas Main/Aux.
 - [x] **Logs técnicos em arquivo (`src/main/logger.js`):** gravação diária em `userData/logs/soundgrid-YYYY-MM-DD.log` para diagnóstico de inicialização, erros de processo/renderer, `autoUpdater` e áudio, com botão **Abrir pasta de logs** nas Configurações.
 - [x] **Modularização e Testes (`npm test`):** extração de helpers puros para [src/main/config-helpers.js](src/main/config-helpers.js), [src/renderer/modules/helpers.js](src/renderer/modules/helpers.js) e [src/renderer/modules/midi.js](src/renderer/modules/midi.js), além de suíte com 12 testes automatizados em `tests/*.test.js` (`node:test`).
+- [x] **Bandeja do Sistema (Systray) e Mute rápido (`v1.2.2`):** opção em Configurações (*Abas e Sistema*) para minimizar para a bandeja do sistema ao clicar no `X` (com menu *Abrir* / *Sair*) e botão de mutar/desmutar no ícone de alto-falante do volume principal.
 
 ## Limitações Conhecidas
 

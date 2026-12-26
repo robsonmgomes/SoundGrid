@@ -25,6 +25,7 @@ test('createDefaultConfig returns valid defaults for all tabs', () => {
   assert.equal(cfg.enabledTabs.musicas, true);
   assert.equal(cfg.pflEnabled, true);
   assert.equal(cfg.pflStrictIsolation, true);
+  assert.equal(cfg.minimizeToTray, false);
   for (const id of TAB_IDS) {
     assert.equal(cfg.tabs[id].length, MAX_PAD_COUNT);
   }
@@ -116,6 +117,7 @@ test('normalizeConfig clamps out-of-range values and preserves valid settings', 
     eqMid: -50,
     pflVolume: 2,
     autoCompactOnRemove: true,
+    minimizeToTray: true,
     enabledTabs: { musicas: false, sfx: false, fx: false, trilhas: false, vinhetas: false },
     activeTab: 'vinhetas'
   });
@@ -128,6 +130,7 @@ test('normalizeConfig clamps out-of-range values and preserves valid settings', 
   assert.equal(cfg.eqMid, -12);
   assert.equal(cfg.pflVolume, 1);
   assert.equal(cfg.autoCompactOnRemove, true);
+  assert.equal(cfg.minimizeToTray, true);
   assert.equal(cfg.enabledTabs.musicas, true);
   assert.equal(cfg.activeTab, 'musicas');
 });
