@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('padApi', {
     return ipcRenderer.invoke('file:to-metadata', filePath);
   },
   openDataFolder: () => ipcRenderer.invoke('app:open-data-folder'),
+  openLogsFolder: () => ipcRenderer.invoke('app:open-logs-folder'),
+  logEvent: (level, scope, message, meta) => ipcRenderer.send('app:log', { level, scope, message, meta }),
   getYouTubeHostUrl: () => ipcRenderer.invoke('yt:get-host-url'),
   exportPlaylist: (payload) => ipcRenderer.invoke('playlist:export', payload),
   exportPlaylistZip: (payload) => ipcRenderer.invoke('playlist:export-zip', payload),

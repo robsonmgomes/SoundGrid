@@ -6,100 +6,26 @@ const http = require('http');
 const os = require('os');
 const AdmZip = require('adm-zip');
 const { pathToFileURL } = require('url');
+const {
+  MAX_PAD_COUNT,
+  DEFAULT_PAD_COUNT,
+  TAB_IDS,
+  ALLOWED_AUDIO_EXTS,
+  createDefaultConfig,
+  normalizePadItem,
+  stripTransientPadFields,
+  slugifyPlaylistId,
+  isSafeChildPath,
+  buildPlaylistBackupObject,
+  parsePlaylistBackupContent,
+  normalizeConfig
+} = require('./config-helpers');
+const { initLogger, getLogsDir, writeLog } = require('./logger');
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
-const MAX_PAD_COUNT = 70;
-const DEFAULT_PAD_COUNT = 35;
-const TAB_IDS = ['musicas', 'sfx', 'fx', 'trilhas', 'vinhetas'];
-const ALLOWED_AUDIO_EXTS = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac', '.webm', '.opus']);
-
-function createDefaultConfig() {
-  const tabs = {};
-  for (const id of TAB_IDS) {
-    tabs[id] = Array.from({ length: MAX_PAD_COUNT }, () => null);
-  }
-  return {
-    enabledTabs: {
-      musicas: true,
-      sfx: false,
-      fx: false,
-      trilhas: false,
-      vinhetas: false
-    },
-    activeTab: 'musicas',
-    padCount: DEFAULT_PAD_COUNT,
-    theme: 'dark',
-    boldFocus: 'artist',
-    randomColorsOnAdd: false,
-    playlistNames: {},
-    customOrders: {},
-    continuousPlay: false,
-    masterVolume: 1.0,
-    fadeSeconds: 2,
-    singleTrackOnMusicTabs: true,
-    normalizeAudio: false,
-    keyboardShortcuts: true,
-    midiEnabled: false,
-    liveLock: false,
-    crossfadeEnabled: false,
-    crossfadeSeconds: 3,
-    cuePointsEnabled: true,
-    duckingEnabled: false,
-    duckingPercent: 35,
-    eqEnabled: false,
-    eqBass: 0,
-    eqMid: 0,
-    eqTreble: 0,
-    outputDeviceId: 'default',
-    pflDeviceId: 'default',
-    tabs
-  };
-}
-
 function getConfigPath() {
   return path.join(app.getPath('userData'), 'soundgrid-config.json');
-}
-
-function normalizePadItem(item) {
-  if (!item || typeof item !== 'object') return null;
-
-  if (item.sourceType === 'youtube' || item.youtubeId) {
-    const youtubeId = String(item.youtubeId || '').trim();
-    if (!youtubeId) return null;
-    return {
-      sourceType: 'youtube',
-      youtubeId,
-      youtubeUrl: String(item.youtubeUrl || `https://www.youtube.com/watch?v=${youtubeId}`),
-      name: String(item.name || `YouTube (${youtubeId})`).slice(0, 40),
-      color: typeof item.color === 'string' ? item.color : '',
-      volume: typeof item.volume === 'number' ? Math.max(0, Math.min(1, item.volume)) : 1,
-      loop: Boolean(item.loop),
-      cueIn: typeof item.cueIn === 'number' && item.cueIn >= 0 ? item.cueIn : 0,
-      cueOut: typeof item.cueOut === 'number' && item.cueOut > 0 ? item.cueOut : 0,
-      missing: false
-    };
-  }
-
-  if (!item.filePath) return null;
-  return {
-    sourceType: 'file',
-    filePath: String(item.filePath),
-    fileUrl: pathToFileURL(String(item.filePath)).href,
-    name: String(item.name || path.basename(item.filePath, path.extname(item.filePath))).slice(0, 40),
-    color: typeof item.color === 'string' ? item.color : '',
-    volume: typeof item.volume === 'number' ? Math.max(0, Math.min(1, item.volume)) : 1,
-    loop: Boolean(item.loop),
-    cueIn: typeof item.cueIn === 'number' && item.cueIn >= 0 ? item.cueIn : 0,
-    cueOut: typeof item.cueOut === 'number' && item.cueOut > 0 ? item.cueOut : 0,
-    missing: !fs.existsSync(String(item.filePath))
-  };
-}
-
-function stripTransientPadFields(pad) {
-  if (!pad) return null;
-  const { missing, ...rest } = pad;
-  return rest;
 }
 
 function getDocumentsBackupDir() {
@@ -116,63 +42,6 @@ function getPlaylistsDir() {
     fs.mkdirSync(dir, { recursive: true });
   }
   return dir;
-}
-
-function slugifyPlaylistId(name) {
-  const base = String(name || 'playlist')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40);
-  return base || 'playlist';
-}
-
-function buildPlaylistBackupObject(payload, fallbackName) {
-  const rawName = String(payload?.playlistName || '').trim();
-  const pads = Array.isArray(payload?.pads)
-    ? Array.from({ length: MAX_PAD_COUNT }, (_, idx) => stripTransientPadFields(normalizePadItem(payload.pads[idx])))
-    : Array.from({ length: MAX_PAD_COUNT }, () => null);
-
-  return {
-    app: 'SoundGrid',
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    tabId: String(payload?.tabId || 'musicas'),
-    playlistName: rawName || fallbackName,
-    padCount: payload?.padCount === MAX_PAD_COUNT ? MAX_PAD_COUNT : DEFAULT_PAD_COUNT,
-    order: Array.isArray(payload?.order)
-      ? payload.order.filter((n) => Number.isInteger(n) && n >= 0 && n < MAX_PAD_COUNT)
-      : [],
-    pads
-  };
-}
-
-function parsePlaylistBackupContent(content, fallbackName) {
-  const parsed = JSON.parse(content);
-  if (!parsed || !Array.isArray(parsed.pads)) {
-    return { error: 'Arquivo não é um backup válido do SoundGrid.' };
-  }
-
-  const pads = Array.from({ length: MAX_PAD_COUNT }, (_, idx) => normalizePadItem(parsed.pads[idx]));
-  const hasHighPads = pads.slice(DEFAULT_PAD_COUNT).some(Boolean);
-  const padCount = parsed.padCount === MAX_PAD_COUNT || hasHighPads ? MAX_PAD_COUNT : DEFAULT_PAD_COUNT;
-  const order = Array.isArray(parsed.order)
-    ? parsed.order.filter((n) => Number.isInteger(n) && n >= 0 && n < MAX_PAD_COUNT && Boolean(pads[n]))
-    : [];
-
-  const playlistName =
-    typeof parsed.playlistName === 'string' && parsed.playlistName.trim()
-      ? parsed.playlistName.trim().slice(0, 40)
-      : String(fallbackName || '')
-          .replace(/\.(json|zip|bkp)$/i, '')
-          .replace(/-pacote$/i, '')
-          .replace(/_/g, ' ')
-          .trim()
-          .slice(0, 40);
-
-  return { playlistName, pads, order, padCount };
 }
 
 function listSavedPlaylists() {
@@ -239,12 +108,6 @@ function findSavedPlaylistFile(id) {
   return null;
 }
 
-function isSafeChildPath(parentDir, targetPath) {
-  const resolvedParent = path.resolve(parentDir);
-  const resolvedTarget = path.resolve(targetPath);
-  return resolvedTarget.startsWith(resolvedParent + path.sep);
-}
-
 async function indexFilesInDirectory(rootDir) {
   const map = new Map();
   const stack = [rootDir];
@@ -267,72 +130,6 @@ async function indexFilesInDirectory(rootDir) {
     }
   }
   return map;
-}
-
-function normalizeConfig(raw) {
-  const defaults = createDefaultConfig();
-  const cfg = {
-    ...defaults,
-    ...(raw && typeof raw === 'object' ? raw : {}),
-    padCount: raw?.padCount === 70 ? 70 : DEFAULT_PAD_COUNT,
-    theme: ['dark', 'contrast', 'studio'].includes(raw?.theme) ? raw.theme : 'dark',
-    boldFocus: raw?.boldFocus === 'title' ? 'title' : 'artist',
-    randomColorsOnAdd: Boolean(raw?.randomColorsOnAdd),
-    normalizeAudio: Boolean(raw?.normalizeAudio),
-    keyboardShortcuts: raw?.keyboardShortcuts === undefined ? true : Boolean(raw.keyboardShortcuts),
-    midiEnabled: Boolean(raw?.midiEnabled),
-    liveLock: Boolean(raw?.liveLock),
-    outputDeviceId: typeof raw?.outputDeviceId === 'string' && raw.outputDeviceId ? raw.outputDeviceId : 'default',
-    pflDeviceId: typeof raw?.pflDeviceId === 'string' && raw.pflDeviceId ? raw.pflDeviceId : 'default',
-    crossfadeEnabled: Boolean(raw?.crossfadeEnabled),
-    crossfadeSeconds: [1, 2, 3, 5].includes(Number(raw?.crossfadeSeconds)) ? Number(raw.crossfadeSeconds) : 3,
-    cuePointsEnabled: raw?.cuePointsEnabled === undefined ? true : Boolean(raw.cuePointsEnabled),
-    duckingEnabled: Boolean(raw?.duckingEnabled),
-    duckingPercent: [20, 35, 50, 70].includes(Number(raw?.duckingPercent)) ? Number(raw.duckingPercent) : 35,
-    eqEnabled: Boolean(raw?.eqEnabled),
-    eqBass: typeof raw?.eqBass === 'number' ? Math.max(-12, Math.min(12, raw.eqBass)) : 0,
-    eqMid: typeof raw?.eqMid === 'number' ? Math.max(-12, Math.min(12, raw.eqMid)) : 0,
-    eqTreble: typeof raw?.eqTreble === 'number' ? Math.max(-12, Math.min(12, raw.eqTreble)) : 0,
-    enabledTabs: {
-      ...defaults.enabledTabs,
-      ...(raw?.enabledTabs || {})
-    },
-    tabs: { ...defaults.tabs }
-  };
-
-  // Ensure at least one tab is enabled
-  const hasEnabled = TAB_IDS.some((id) => Boolean(cfg.enabledTabs[id]));
-  if (!hasEnabled) {
-    cfg.enabledTabs.musicas = true;
-  }
-
-  for (const id of TAB_IDS) {
-    const arr = Array.isArray(raw?.tabs?.[id]) ? raw.tabs[id] : [];
-    cfg.tabs[id] = Array.from({ length: MAX_PAD_COUNT }, (_, idx) => normalizePadItem(arr[idx]));
-  }
-
-  const normalizedNames = {};
-  const normalizedOrders = {};
-  for (const id of TAB_IDS) {
-    const val = raw?.playlistNames?.[id];
-    normalizedNames[id] = typeof val === 'string' ? val.trim().slice(0, 40) : '';
-    const orderArr = Array.isArray(raw?.customOrders?.[id]) ? raw.customOrders[id] : [];
-    const seen = new Set();
-    normalizedOrders[id] = orderArr.filter((n) => {
-      if (!Number.isInteger(n) || n < 0 || n >= MAX_PAD_COUNT || !cfg.tabs[id][n] || seen.has(n)) return false;
-      seen.add(n);
-      return true;
-    });
-  }
-  cfg.playlistNames = normalizedNames;
-  cfg.customOrders = normalizedOrders;
-  cfg.continuousPlay = Boolean(raw?.continuousPlay);
-
-  if (!cfg.enabledTabs[cfg.activeTab]) {
-    cfg.activeTab = TAB_IDS.find((id) => cfg.enabledTabs[id]) || 'musicas';
-  }
-
-  return cfg;
 }
 
 function loadConfig() {
@@ -578,6 +375,18 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  initLogger(app.getPath('userData'));
+  writeLog('INFO', 'app', 'SoundGrid iniciado', { version: app.getVersion(), packaged: app.isPackaged });
+
+  process.on('uncaughtException', (err) => {
+    writeLog('ERROR', 'process', 'Exceção não tratada', { message: err?.message, stack: err?.stack });
+  });
+  process.on('unhandledRejection', (reason) => {
+    writeLog('ERROR', 'process', 'Promise rejeitada sem tratamento', {
+      message: reason?.message || String(reason)
+    });
+  });
+
   session.defaultSession.webRequest.onBeforeSendHeaders(
     { urls: ['https://*.youtube.com/*', 'https://*.youtube-nocookie.com/*', 'https://*.googlevideo.com/*'] },
     (details, callback) => {
@@ -605,6 +414,7 @@ app.whenReady().then(async () => {
     sendUpdaterStatus({ state: 'checking' });
   });
   autoUpdater.on('update-available', (info) => {
+    writeLog('INFO', 'updater', 'Atualização disponível', { version: info?.version || '' });
     sendUpdaterStatus({ state: 'available', version: info?.version || '' });
   });
   autoUpdater.on('update-not-available', (info) => {
@@ -614,9 +424,11 @@ app.whenReady().then(async () => {
     sendUpdaterStatus({ state: 'progress', percent: Math.round(progress?.percent || 0) });
   });
   autoUpdater.on('update-downloaded', (info) => {
+    writeLog('INFO', 'updater', 'Atualização baixada e pronta para instalar', { version: info?.version || '' });
     sendUpdaterStatus({ state: 'downloaded', version: info?.version || '' });
   });
   autoUpdater.on('error', (err) => {
+    writeLog('ERROR', 'updater', 'Erro no autoUpdater', { message: err?.message || '' });
     sendUpdaterStatus({ state: 'error', message: err?.message || 'Erro ao verificar atualizações.' });
   });
 
@@ -676,6 +488,17 @@ app.whenReady().then(async () => {
     const folder = app.getPath('userData');
     await shell.openPath(folder);
     return folder;
+  });
+
+  ipcMain.handle('app:open-logs-folder', async () => {
+    const folder = getLogsDir();
+    await shell.openPath(folder);
+    return folder;
+  });
+
+  ipcMain.on('app:log', (_event, payload) => {
+    if (!payload || typeof payload !== 'object') return;
+    writeLog(payload.level || 'INFO', payload.scope || 'renderer', payload.message || '', payload.meta);
   });
 
   ipcMain.handle('playlist:export', async (_event, payload) => {

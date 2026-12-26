@@ -1,6 +1,24 @@
 # Plano de Implementação — SoundGrid (Roadmap)
 
-Este documento reúne o plano de evolução do **SoundGrid** após a conclusão da `v1.0.0`, organizado por prioridades para facilitar a retomada em futuras sessões de desenvolvimento.
+Este documento reúne o plano de evolução do **SoundGrid**, incluindo os itens já concluídos e os próximos estudos pendentes de aprovação.
+
+---
+
+## Mudanças Implementadas (Pós-v1.1.1 — Concluído)
+
+### 1. Realocação automática dos quadrados ao excluir (`autoCompactOnRemove`) — ✅ Concluído
+- **Comportamento implementado (Configurações → Aparência e Grade):**
+  - Interruptor **Reorganizar quadrados automaticamente ao excluir** (`autoCompactOnRemove`).
+  - Ao remover um quadrado no meio da grade, os quadrados seguintes avançam uma posição para trás mantendo a grade contínua e remapeando `customOrders`, `activePlayers`, `queueState.items` e `playedPadsInSession`.
+
+### 2. Isolamento estrito do PFL — Pré-escuta exclusiva em outra saída (`pflStrictIsolation`) — ✅ Concluído
+- **Comportamento implementado (Configurações → Áudio e Efeitos):**
+  - Interruptor **Ativar Pré-escuta (PFL)** (`pflEnabled`), seletor exclusivo de saída (com indicação `[1–2]` / `[3–4]` para Main/Aux), controle de **Volume do PFL** (`pflVolume`) e trava de segurança **Bloquear PFL se não houver saída exclusiva** (`pflStrictIsolation`).
+
+### 3. Logs Técnicos, Modularização e Testes Automatizados (Fase 5) — ✅ Concluído
+- **Logs técnicos:** gravação diária em `userData/logs/` via `src/main/logger.js` e botão **Abrir pasta de logs** nas Configurações.
+- **Modularização:** helpers puros extraídos para `src/main/config-helpers.js`, `src/renderer/modules/helpers.js` e `src/renderer/modules/midi.js`.
+- **Testes:** suíte `npm test` (`node --test tests/*.test.js`) com 12 testes automatizados.
 
 ---
 

@@ -235,6 +235,9 @@
               <button id="btn-open-data-folder" type="button" class="btn btn-ghost">
                 Abrir pasta de configuração
               </button>
+              <button id="btn-open-logs-folder" type="button" class="btn btn-ghost">
+                Abrir pasta de logs
+              </button>
               <button id="btn-relocate-folder" type="button" class="btn btn-ghost">
                 Relocalizar pasta de músicas...
               </button>
@@ -281,6 +284,13 @@
                 <small>Aplica cores distintas sem repetir nos quadrados vizinhos (você ainda pode editar depois).</small>
               </div>
               <input id="setting-random-colors" type="checkbox" class="switch-input" />
+            </label>
+            <label class="switch-row">
+              <div>
+                <strong>Reorganizar quadrados automaticamente ao excluir</strong>
+                <small>Puxa os quadrados seguintes para trás ao remover uma música no meio da grade.</small>
+              </div>
+              <input id="setting-auto-compact" type="checkbox" class="switch-input" />
             </label>
             <div>
               <button id="btn-randomize-colors" type="button" class="btn btn-ghost btn-sm">
@@ -369,15 +379,6 @@
               </select>
               <button id="btn-test-output" type="button" class="btn btn-ghost">Testar saída</button>
             </div>
-            <div class="form-group">
-              <label for="pfl-output-select">Saída de Pré-escuta (Fone / PFL)</label>
-              <div class="output-row">
-                <select id="pfl-output-select" aria-label="Dispositivo de saída para pré-escuta no fone">
-                  <option value="default">Padrão do sistema</option>
-                </select>
-                <button id="btn-test-pfl" type="button" class="btn btn-ghost">Testar fone</button>
-              </div>
-            </div>
             <label class="switch-row">
               <div>
                 <strong>Normalizar volume entre músicas locais</strong>
@@ -385,6 +386,37 @@
               </div>
               <input id="setting-normalize-audio" type="checkbox" class="switch-input" />
             </label>
+          </section>
+
+          <section class="settings-card">
+            <h2>Pré-escuta no Fone (PFL)</h2>
+            <label class="switch-row">
+              <div>
+                <strong>Ativar Pré-escuta (PFL)</strong>
+                <small>Exibe o ícone 🎧 nos quadrados e permite ouvir com Alt + Clique.</small>
+              </div>
+              <input id="setting-pfl-enabled" type="checkbox" class="switch-input" />
+            </label>
+            <label class="switch-row sub-setting">
+              <div>
+                <strong>Bloquear PFL se não houver saída exclusiva</strong>
+                <small>Impede a pré-escuta se a saída do fone for Padrão ou igual à saída principal (evita vazamento).</small>
+              </div>
+              <input id="setting-pfl-strict" type="checkbox" class="switch-input" />
+            </label>
+            <div class="form-group">
+              <label for="pfl-output-select">Saída exclusiva de Pré-escuta (Fone / PFL)</label>
+              <div class="output-row">
+                <select id="pfl-output-select" aria-label="Dispositivo de saída para pré-escuta no fone">
+                  <option value="default">Padrão do sistema</option>
+                </select>
+                <button id="btn-test-pfl" type="button" class="btn btn-ghost">Testar fone</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="setting-pfl-volume">Volume do PFL: <strong id="pfl-volume-value">85%</strong></label>
+              <input id="setting-pfl-volume" type="range" min="10" max="100" value="85" />
+            </div>
           </section>
 
           <section class="settings-card">
@@ -591,6 +623,8 @@
     </div>
   </dialog>
 
+  <script src="modules/helpers.js"></script>
+  <script src="modules/midi.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

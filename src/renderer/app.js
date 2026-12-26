@@ -135,12 +135,18 @@ const eqTrebleValEl = document.getElementById('eq-treble-val');
 const btnEqReset = document.getElementById('btn-eq-reset');
 const boldFocusSelect = document.getElementById('setting-bold-focus');
 const randomColorsCheckbox = document.getElementById('setting-random-colors');
+const autoCompactCheckbox = document.getElementById('setting-auto-compact');
 const btnRandomizeColors = document.getElementById('btn-randomize-colors');
 const audioOutputSelect = document.getElementById('audio-output-select');
 const btnTestOutput = document.getElementById('btn-test-output');
+const pflEnabledCheckbox = document.getElementById('setting-pfl-enabled');
+const pflStrictCheckbox = document.getElementById('setting-pfl-strict');
 const pflOutputSelect = document.getElementById('pfl-output-select');
 const btnTestPfl = document.getElementById('btn-test-pfl');
+const pflVolumeInput = document.getElementById('setting-pfl-volume');
+const pflVolumeValueEl = document.getElementById('pfl-volume-value');
 const btnOpenDataFolder = document.getElementById('btn-open-data-folder');
+const btnOpenLogsFolder = document.getElementById('btn-open-logs-folder');
 
 const padDialog = document.getElementById('pad-dialog');
 const padForm = document.getElementById('pad-form');
@@ -197,40 +203,23 @@ function showToast(message) {
   setTimeout(() => toast.remove(), 3200);
 }
 
-function formatTime(seconds) {
-  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
-  const total = Math.ceil(seconds);
-  const mins = Math.floor(total / 60);
-  const secs = total % 60;
-  return `${mins}:${String(secs).padStart(2, '0')}`;
-}
-
-function padKey(tabId, index) {
-  return `${tabId}:${index}`;
-}
+const {
+  formatTime,
+  padKey,
+  parseArtistAndTitle,
+  normalizeFilePath,
+  extractYouTubeVideoId,
+  formatAudioDeviceLabel
+} = window.SGHelpers;
 
 function pickNonAdjacentColor(tabId, index) {
-  const pads = config?.tabs?.[tabId] || [];
-  const cols = getVisiblePadCount() === MAX_PAD_COUNT ? 10 : 7;
-  const rows = getVisiblePadCount() === MAX_PAD_COUNT ? 7 : 5;
-  const row = Math.floor(index / cols);
-  const col = index % cols;
-
-  const forbidden = new Set();
-  for (let dr = -1; dr <= 1; dr++) {
-    for (let dc = -1; dc <= 1; dc++) {
-      if (dr === 0 && dc === 0) continue;
-      const nr = row + dr;
-      const nc = col + dc;
-      if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) continue;
-      const neighbor = pads[nr * cols + nc];
-      if (neighbor?.color) forbidden.add(neighbor.color.toLowerCase());
-    }
-  }
-
-  const candidates = COLOR_PRESETS.filter((hex) => !forbidden.has(hex.toLowerCase()));
-  const pool = candidates.length > 0 ? candidates : COLOR_PRESETS;
-  return pool[Math.floor(Math.random() * pool.length)] || '';
+  return window.SGHelpers.pickNonAdjacentColor(
+    config?.tabs?.[tabId],
+    index,
+    getVisiblePadCount(),
+    MAX_PAD_COUNT,
+    COLOR_PRESETS
+  );
 }
 
 function getDefaultNewPadColor(tabId, index) {
@@ -250,77 +239,97 @@ function applyRandomColorsToTab(tabId) {
   return count;
 }
 
-function parseArtistAndTitle(rawName) {
-  const cleaned = String(rawName || '').trim().replace(/^\d{1,3}\s*[-–.]\s*/, '');
-  const match = cleaned.match(/^(.+?)\s+[-–—]\s+(.+)$/);
-  if (!match) {
-    return { artist: '', title: cleaned || String(rawName || '').trim() };
-  }
-  return {
-    artist: match[1].trim(),
-    title: match[2].trim()
-  };
-}
-
 async function removePadAt(tabId, index) {
   stopPad(tabId, index, false);
-  config.tabs[tabId][index] = null;
+  const pads = config.tabs[tabId];
+  const visibleCount = getVisiblePadCount();
+  pads[index] = null;
+  playedPadsInSession.delete(padKey(tabId, index));
+
   const order = getOrderList(tabId);
   const pos = order.indexOf(index);
   if (pos !== -1) order.splice(pos, 1);
+
+  if (config.autoCompactOnRemove && index < visibleCount) {
+    for (let i = index; i < visibleCount - 1; i++) {
+      pads[i] = pads[i + 1];
+    }
+    pads[visibleCount - 1] = null;
+
+    // Remap customOrders indices > index
+    for (let i = 0; i < order.length; i++) {
+      if (order[i] > index && order[i] < visibleCount) {
+        order[i] = order[i] - 1;
+      }
+    }
+
+    // Remap queueState.items and cursor if active on this tab
+    if (queueState.tabId === tabId && Array.isArray(queueState.items)) {
+      const remapped = [];
+      let newCursor = queueState.cursor;
+      for (let i = 0; i < queueState.items.length; i++) {
+        const itemIdx = queueState.items[i];
+        if (itemIdx === index) {
+          if (i <= queueState.cursor) newCursor = Math.max(-1, newCursor - 1);
+          continue;
+        }
+        remapped.push(itemIdx > index && itemIdx < visibleCount ? itemIdx - 1 : itemIdx);
+      }
+      queueState.items = remapped;
+      queueState.cursor = Math.min(newCursor, remapped.length - 1);
+    }
+
+    // Remap activePlayers keys and indices > index
+    const shiftedPlayers = [];
+    for (const [k, p] of activePlayers.entries()) {
+      if (p.tabId === tabId && p.index > index && p.index < visibleCount) {
+        shiftedPlayers.push([k, p]);
+      }
+    }
+    for (const [k] of shiftedPlayers) {
+      activePlayers.delete(k);
+    }
+    for (const [, p] of shiftedPlayers) {
+      p.index = p.index - 1;
+      activePlayers.set(padKey(tabId, p.index), p);
+    }
+
+    // Remap playedPadsInSession markers > index
+    const shiftedPlayed = [];
+    for (const k of playedPadsInSession) {
+      if (k.startsWith(`${tabId}:`)) {
+        const idx = Number(k.slice(tabId.length + 1));
+        if (Number.isInteger(idx) && idx > index && idx < visibleCount) {
+          shiftedPlayed.push([k, idx - 1]);
+        }
+      }
+    }
+    for (const [k] of shiftedPlayed) playedPadsInSession.delete(k);
+    for (const [, newIdx] of shiftedPlayed) playedPadsInSession.add(padKey(tabId, newIdx));
+
+    // Remap PFL key if pointing to a shifted pad
+    if (pflPlayer && pflPlayer.key.startsWith(`${tabId}:`)) {
+      const pflIdx = Number(pflPlayer.key.slice(tabId.length + 1));
+      if (pflIdx === index) {
+        stopPfl();
+      } else if (pflIdx > index && pflIdx < visibleCount) {
+        pflPlayer.key = padKey(tabId, pflIdx - 1);
+      }
+    }
+  }
+
   await persistConfig();
   updateOrderUI();
   renderGrid();
-}
-
-function normalizeFilePath(filePath) {
-  return String(filePath || '').trim().toLowerCase();
+  updateStatusBar();
 }
 
 function findDuplicatePadIndex(tabId, filePath, excludeIndex = -1) {
-  const target = normalizeFilePath(filePath);
-  if (!target) return -1;
-  const pads = config.tabs[tabId] || [];
-  return pads.findIndex(
-    (pad, idx) =>
-      idx !== excludeIndex &&
-      pad &&
-      pad.sourceType !== 'youtube' &&
-      normalizeFilePath(pad.filePath) === target
-  );
+  return window.SGHelpers.findDuplicatePadIndex(config?.tabs?.[tabId], filePath, excludeIndex);
 }
 
 function findDuplicateYouTubeIndex(tabId, youtubeId, excludeIndex = -1) {
-  const target = String(youtubeId || '').trim();
-  if (!target) return -1;
-  const pads = config.tabs[tabId] || [];
-  return pads.findIndex(
-    (pad, idx) => idx !== excludeIndex && pad && pad.sourceType === 'youtube' && pad.youtubeId === target
-  );
-}
-
-function extractYouTubeVideoId(rawUrl) {
-  const text = String(rawUrl || '').trim();
-  if (!text) return null;
-  try {
-    const parsed = new URL(text);
-    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
-    if (host === 'youtu.be') {
-      const id = parsed.pathname.split('/').filter(Boolean)[0] || '';
-      return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
-    }
-    if (host === 'youtube.com' || host === 'music.youtube.com' || host === 'm.youtube.com') {
-      const v = parsed.searchParams.get('v');
-      if (v && /^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
-      const parts = parsed.pathname.split('/').filter(Boolean);
-      if ((parts[0] === 'shorts' || parts[0] === 'embed' || parts[0] === 'live') && /^[a-zA-Z0-9_-]{11}$/.test(parts[1] || '')) {
-        return parts[1];
-      }
-    }
-  } catch {
-    return null;
-  }
-  return null;
+  return window.SGHelpers.findDuplicateYouTubeIndex(config?.tabs?.[tabId], youtubeId, excludeIndex);
 }
 
 async function fetchYouTubeTitle(videoId) {
@@ -737,89 +746,38 @@ function applyTheme(theme) {
   document.body.dataset.theme = theme || 'dark';
 }
 
-let midiAccessRef = null;
-
-function handleMidiMessage(event) {
-  if (!config?.midiEnabled) return;
-  const [status, data1, data2] = event.data || [];
-  const cmd = status & 0xf0;
-
-  // Note On (velocity > 0): C2 (36) -> pad 0..visibleCount-1
-  if (cmd === 0x90 && data2 > 0) {
-    const idx = data1 - 36;
-    if (idx >= 0 && idx < getVisiblePadCount()) {
-      const tabId = config.activeTab;
-      if (!config.tabs[tabId]?.[idx]) return;
-      if (activePlayers.has(padKey(tabId, idx))) {
-        stopPad(tabId, idx, true);
-      } else if (queueState.continuous) {
-        startQueueFromPad(tabId, idx);
-      } else {
-        cancelQueue();
-        playPad(tabId, idx);
-      }
+const midiController = window.SGMidi.createMidiController({
+  getConfig: () => config,
+  getVisiblePadCount,
+  onTriggerPad: (tabId, idx) => {
+    if (activePlayers.has(padKey(tabId, idx))) {
+      stopPad(tabId, idx, true);
+    } else if (queueState.continuous) {
+      startQueueFromPad(tabId, idx);
+    } else {
+      cancelQueue();
+      playPad(tabId, idx);
     }
-    return;
-  }
-
-  // Control Change: CC7 (Volume) or CC1 (Mod) -> Master Volume
-  if (cmd === 0xb0 && (data1 === 7 || data1 === 1)) {
-    const pct = Math.round((data2 / 127) * 100);
+  },
+  onMasterVolumePercent: (pct) => {
     masterVolumeEl.value = String(pct);
     masterVolumeEl.dispatchEvent(new Event('input'));
+  },
+  onStatusText: (text) => {
+    if (midiStatusEl) midiStatusEl.textContent = text;
   }
-}
-
-function bindMidiInputs() {
-  if (!midiAccessRef) return;
-  const names = [];
-  for (const input of midiAccessRef.inputs.values()) {
-    input.onmidimessage = handleMidiMessage;
-    names.push(input.name || 'Dispositivo MIDI');
-  }
-  if (midiStatusEl) {
-    midiStatusEl.textContent = names.length > 0
-      ? `Conectado: ${names.join(', ')} (Notas C2+ disparam pads, CC7 ajusta volume).`
-      : 'Nenhum dispositivo MIDI detectado no momento (conecte via USB).';
-  }
-}
+});
 
 async function syncMidiState() {
-  if (!config?.midiEnabled) {
-    if (midiAccessRef) {
-      for (const input of midiAccessRef.inputs.values()) {
-        input.onmidimessage = null;
-      }
-    }
-    if (midiStatusEl) {
-      midiStatusEl.textContent = 'Notas MIDI (C2+) disparam quadrados e CC7 controla o volume master.';
-    }
-    return;
-  }
-  if (!navigator.requestMIDIAccess) {
-    if (midiStatusEl) midiStatusEl.textContent = 'Web MIDI não disponível neste ambiente.';
-    return;
-  }
-  try {
-    if (!midiAccessRef) {
-      midiAccessRef = await navigator.requestMIDIAccess();
-      midiAccessRef.onstatechange = bindMidiInputs;
-    }
-    bindMidiInputs();
-  } catch {
-    if (midiStatusEl) midiStatusEl.textContent = 'Permissão ou acesso MIDI indisponível.';
-  }
+  await midiController.syncMidiState();
 }
 
 function initMediaSessionKeys() {
-  if (!('mediaSession' in navigator)) return;
-  try {
-    navigator.mediaSession.setActionHandler('nexttrack', () => stepTrack(1));
-    navigator.mediaSession.setActionHandler('previoustrack', () => stepTrack(-1));
-    navigator.mediaSession.setActionHandler('stop', () => stopAll());
-  } catch {
-    // Ignore unsupported mediaSession actions
-  }
+  window.SGMidi.initMediaSessionKeys({
+    onNext: () => stepTrack(1),
+    onPrevious: () => stepTrack(-1),
+    onStop: () => stopAll()
+  });
 }
 
 function updateLiveLockUI() {
@@ -854,7 +812,23 @@ function stopPfl() {
   pflPlayer = null;
 }
 
+async function isOutputDeviceConnected(deviceId) {
+  if (!deviceId || deviceId === 'default') return false;
+  if (!navigator.mediaDevices?.enumerateDevices) return true;
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    return devices.some((d) => d.kind === 'audiooutput' && d.deviceId === deviceId);
+  } catch {
+    return true;
+  }
+}
+
 async function togglePflPad(tabId, index) {
+  if (config.pflEnabled === false) {
+    showToast('Pré-escuta (PFL) está desativada nas Configurações.');
+    return;
+  }
+
   const key = padKey(tabId, index);
   if (pflPlayer && pflPlayer.key === key) {
     stopPfl();
@@ -870,15 +844,44 @@ async function togglePflPad(tabId, index) {
     return;
   }
 
-  const audio = new Audio(padData.fileUrl);
-  audio.volume = 0.85;
-  if (config.pflDeviceId && config.pflDeviceId !== 'default' && typeof audio.setSinkId === 'function') {
-    try {
-      await audio.setSinkId(config.pflDeviceId);
-    } catch (err) {
-      console.warn('Erro ao definir saída PFL:', err);
+  const strict = config.pflStrictIsolation !== false;
+  if (strict) {
+    if (!config.pflDeviceId || config.pflDeviceId === 'default') {
+      showToast('PFL bloqueado: selecione uma saída exclusiva para o fone nas Configurações para não vazar na saída principal.');
+      return;
+    }
+    if (config.pflDeviceId === config.outputDeviceId) {
+      showToast('PFL bloqueado: a saída do fone não pode ser igual à saída principal.');
+      return;
+    }
+    const connected = await isOutputDeviceConnected(config.pflDeviceId);
+    if (!connected) {
+      showToast('PFL bloqueado: o dispositivo de fone selecionado não está conectado.');
+      return;
     }
   }
+
+  const audio = new Audio(padData.fileUrl);
+  audio.volume = Math.max(0, Math.min(1, config.pflVolume ?? 0.85));
+  if (config.pflDeviceId && config.pflDeviceId !== 'default') {
+    if (typeof audio.setSinkId !== 'function') {
+      if (strict) {
+        showToast('PFL bloqueado: roteamento de saída secundária indisponível neste ambiente.');
+        return;
+      }
+    } else {
+      try {
+        await audio.setSinkId(config.pflDeviceId);
+      } catch (err) {
+        console.warn('Erro ao definir saída PFL:', err);
+        if (strict) {
+          showToast('Não foi possível isolar a saída do fone. PFL cancelado para evitar vazamento.');
+          return;
+        }
+      }
+    }
+  }
+
   audio.addEventListener('ended', () => {
     if (pflPlayer?.key === key) {
       pflPlayer = null;
@@ -1267,7 +1270,7 @@ function renderGrid() {
       actions.append(pauseBtn, stopBtn, fadeBtn);
     }
 
-    if (padData) {
+    if (padData && config.pflEnabled !== false) {
       const pflBtn = document.createElement('button');
       pflBtn.type = 'button';
       const isPflActive = pflPlayer?.key === key;
@@ -2199,7 +2202,7 @@ async function populateAudioOutputs() {
       if (!dev.deviceId || dev.deviceId === 'default') continue;
       const opt = document.createElement('option');
       opt.value = dev.deviceId;
-      opt.textContent = dev.label || `Dispositivo (${dev.deviceId.slice(0, 8)})`;
+      opt.textContent = formatAudioDeviceLabel(dev.label, dev.deviceId);
       audioOutputSelect.appendChild(opt);
       pflOutputSelect.appendChild(opt.cloneNode(true));
     }
@@ -2273,6 +2276,12 @@ async function openSettings() {
   updateEqControlsUI();
   boldFocusSelect.value = config.boldFocus === 'title' ? 'title' : 'artist';
   randomColorsCheckbox.checked = Boolean(config.randomColorsOnAdd);
+  autoCompactCheckbox.checked = Boolean(config.autoCompactOnRemove);
+  pflEnabledCheckbox.checked = config.pflEnabled !== false;
+  pflStrictCheckbox.checked = config.pflStrictIsolation !== false;
+  const pflPct = Math.round((config.pflVolume ?? 0.85) * 100);
+  pflVolumeInput.value = String(pflPct);
+  pflVolumeValueEl.textContent = `${pflPct}%`;
   await populateAudioOutputs();
   settingsDialog.showModal();
 }
@@ -2766,6 +2775,33 @@ btnRandomizeColors.addEventListener('click', async () => {
   showToast(`Cores sorteadas em ${count} quadrado(s)!`);
 });
 
+autoCompactCheckbox.addEventListener('change', async () => {
+  config.autoCompactOnRemove = autoCompactCheckbox.checked;
+  await persistConfig();
+});
+
+pflEnabledCheckbox.addEventListener('change', async () => {
+  config.pflEnabled = pflEnabledCheckbox.checked;
+  if (!config.pflEnabled) stopPfl();
+  await persistConfig();
+  renderGrid();
+});
+
+pflStrictCheckbox.addEventListener('change', async () => {
+  config.pflStrictIsolation = pflStrictCheckbox.checked;
+  await persistConfig();
+});
+
+pflVolumeInput.addEventListener('input', () => {
+  const vol = Math.max(0.1, Math.min(1, Number(pflVolumeInput.value) / 100));
+  config.pflVolume = vol;
+  pflVolumeValueEl.textContent = `${pflVolumeInput.value}%`;
+  if (pflPlayer?.audio) {
+    pflPlayer.audio.volume = vol;
+  }
+  schedulePersistConfig(350);
+});
+
 audioOutputSelect.addEventListener('change', async () => {
   config.outputDeviceId = audioOutputSelect.value;
   await persistConfig();
@@ -2912,6 +2948,25 @@ btnExportZip.addEventListener('click', async () => {
 
 btnOpenDataFolder.addEventListener('click', () => {
   window.padApi.openDataFolder();
+});
+
+if (btnOpenLogsFolder) {
+  btnOpenLogsFolder.addEventListener('click', () => {
+    window.padApi.openLogsFolder();
+  });
+}
+
+window.addEventListener('error', (event) => {
+  window.padApi?.logEvent?.('ERROR', 'renderer', event?.message || 'Erro no renderer', {
+    filename: event?.filename,
+    lineno: event?.lineno
+  });
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+  window.padApi?.logEvent?.('ERROR', 'renderer', 'Promise rejeitada no renderer', {
+    reason: event?.reason?.message || String(event?.reason || '')
+  });
 });
 
 function setUpdaterUI({ state, version, percent, message }) {

@@ -12,11 +12,13 @@ Player de playlists locais e botoneira (*cartwall*) desktop desenvolvido em **El
   - Bloqueio automático de músicas/links duplicados na mesma aba e relocalizador de pastas movidas.
 - **Modos de reprodução:**
   - **Individual**, **Tocar Todos**, **Ordem Personalizada** (clique direito no quadrado), **Ordem Aleatória (Shuffle)**, **Modo Contínuo** (clique direito no Play), **Anterior / Próxima**, **Repetir** e **`Esc` (`STOP ALL`)**.
-  - **Modo Bloqueio ao Vivo (`🔓 / 🔒`)**, **Pausa/Retomar (`⏸`)**, indicador de **Já Tocada (`✓`)**, **Pré-escuta no fone (PFL / `🎧`)**, barra de progresso clicável (*seek*) e destaque visual do próximo quadrado (`PRÓX.`).
+  - **Modo Bloqueio ao Vivo (`🔓 / 🔒`)**, **Pausa/Retomar (`⏸`)**, indicador de **Já Tocada (`✓`)**, **Pré-escuta no fone (PFL / `🎧`)** com isolamento estrito e controle de volume dedicado, barra de progresso clicável (*seek*) e destaque visual do próximo quadrado (`PRÓX.`).
+  - **Realocação automática (`autoCompactOnRemove`):** opção para reorganizar os quadrados seguintes automaticamente ao remover uma faixa no meio da grade.
 - **Áudio e Visual:**
   - Barra de volume de precisão (`280px`) + **VU meter digital de 32 LEDs** quadrados.
-  - **Crossfade** entre faixas, **Modo Ducking** (atenua músicas ao tocar SFX/FX/Vinhetas), **Equalizador 3 bandas**, **Normalizador de volume**, seleção de dispositivo de saída (`setSinkId`) e 3 **temas visuais**.
+  - **Crossfade** entre faixas, **Modo Ducking** (atenua músicas ao tocar SFX/FX/Vinhetas), **Equalizador 3 bandas**, **Normalizador de volume**, seleção de dispositivo de saída (`setSinkId` com indicação `[1–2]` / `[3–4]` em interfaces Main/Aux) e 3 **temas visuais**.
   - Atalhos de teclado (`1–0`, `Q–P`, `A–L`), controladora **MIDI** e teclas de mídia.
+  - **Logs técnicos diários** em arquivo com acesso rápido pela tela de Configurações (*Abrir pasta de logs*).
 - **Backups e Atualizações:**
   - Salve playlists na lista rápida, ou crie novas playlists em 1 clique (`+ Nova`), salve silenciosamente no disquete (ou **Salvar Como** com clique direito), alterne ou exclua playlists na lista rápida (integrada com `Documentos\SoundGrid`) e exporte/importe pacotes completos `.zip` (via `adm-zip` com validação de segurança e barra de progresso).
   - Verificação de atualizações integrada via **GitHub Releases** (`electron-updater`).
@@ -30,10 +32,13 @@ npm install
 # Executar em modo de desenvolvimento
 npm start
 
+# Executar suíte de testes automatizados (node:test)
+npm test
+
 # Gerar instalador NSIS e executável portátil em dist/
 npm run build
 ```
 
 ## Documentação
 
-Consulte [DOCUMENTACAO.md](DOCUMENTACAO.md) para detalhes de arquitetura, IPC, formato de arquivos de backup, atalhos e fluxo de release automático no GitHub, e [STATUS.md](STATUS.md) para o status atual (`v1.1.1`).
+Consulte [DOCUMENTACAO.md](DOCUMENTACAO.md) para detalhes de arquitetura, IPC, formato de arquivos de backup, atalhos e fluxo de release automático no GitHub, e [STATUS.md](STATUS.md) para o status atual (`v1.2.0`).

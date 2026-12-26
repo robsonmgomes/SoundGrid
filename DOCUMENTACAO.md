@@ -6,10 +6,10 @@ O **SoundGrid** é uma aplicação desktop construída com **Electron** (`contex
 
 | Camada | Arquivo | Responsabilidade |
 | :--- | :--- | :--- |
-| **Main Process** | [src/main/main.js](src/main/main.js) | Janela principal maximizada, bloqueio de navegação externa, escrita serializada/atômica de configuração, diálogos nativos, servidor HTTP local para bridge do YouTube (`127.0.0.1`), exportação/importação `.json` e `.zip` (`adm-zip` com proteção *Path Traversal*), relocalização assíncrona de pastas e `autoUpdater`. |
-| **Preload** | [src/main/preload.js](src/main/preload.js) | Expõe a API segura `window.padApi` via `contextBridge` (incluindo `webUtils.getPathForFile` para *drag-and-drop*). |
-| **Renderer** | [src/renderer/index.html](src/renderer/index.html), [src/renderer/styles.css](src/renderer/styles.css), [src/renderer/app.js](src/renderer/app.js) | Interface minimalista em grade dinâmica (`7×5` / `10×7`), pipeline Web Audio (Gain, Limiter, EQ 3 bandas, Analyser/VU 32 LEDs), pré-escuta PFL, Live Lock, player YouTube via `postMessage`, filas, temas e MIDI. |
-| **Assets & CI** | [src/assets/icon.ico](src/assets/icon.ico), [.github/workflows/release.yml](.github/workflows/release.yml) | Ícone multi-resolução e workflow de build/release automático no GitHub Actions. |
+| **Main Process** | [src/main/main.js](src/main/main.js), [src/main/config-helpers.js](src/main/config-helpers.js), [src/main/logger.js](src/main/logger.js) | Janela principal maximizada, bloqueio de navegação externa, escrita serializada/atômica de configuração, normalização/validação testável, logs diários em arquivo, diálogos nativos, servidor HTTP local para bridge do YouTube (`127.0.0.1`), exportação/importação `.json` e `.zip` (`adm-zip` com proteção *Path Traversal*), relocalização assíncrona de pastas e `autoUpdater`. |
+| **Preload** | [src/main/preload.js](src/main/preload.js) | Expõe a API segura `window.padApi` via `contextBridge` (incluindo `webUtils.getPathForFile`, `openLogsFolder` e `logEvent`). |
+| **Renderer** | [src/renderer/index.html](src/renderer/index.html), [src/renderer/styles.css](src/renderer/styles.css), [src/renderer/app.js](src/renderer/app.js), [src/renderer/modules/helpers.js](src/renderer/modules/helpers.js), [src/renderer/modules/midi.js](src/renderer/modules/midi.js) | Interface minimalista em grade dinâmica (`7×5` / `10×7`), pipeline Web Audio (Gain, Limiter, EQ 3 bandas, Analyser/VU 32 LEDs), pré-escuta PFL com isolamento estrito, realocação automática ao excluir, Live Lock, player YouTube via `postMessage`, filas, temas e MIDI modularizado. |
+| **Testes & CI** | [tests/config-helpers.test.js](tests/config-helpers.test.js), [tests/renderer-helpers.test.js](tests/renderer-helpers.test.js), [src/assets/icon.ico](src/assets/icon.ico), [.github/workflows/release.yml](.github/workflows/release.yml) | Suíte de testes automatizados (`npm test` via `node:test`), ícone multi-resolução e workflow de build/release automático no GitHub Actions. |
 
 ---
 
@@ -18,6 +18,7 @@ O **SoundGrid** é uma aplicação desktop construída com **Electron** (`contex
 - **Configuração principal:** `%APPDATA%\soundgrid-desktop\soundgrid-config.json` (escrita atômica serializada via `.tmp` único + `renameSync`, incluindo `customOrders` e `continuousPlay`). Caso exista configuração antiga em `%APPDATA%\pad-player-desktop\pad-player-config.json`, ela é migrada automaticamente na primeira abertura.
 - **Playlists rápidas:** `%APPDATA%\soundgrid-desktop\playlists\*.json`.
 - **Pasta de Backups do usuário:** `Documentos\SoundGrid` (criada automaticamente ao iniciar o app; usada como destino padrão para `.json` e `.zip`).
+- **Logs técnicos:** `%APPDATA%\soundgrid-desktop\logs\soundgrid-YYYY-MM-DD.log` (acessível pelo botão **Abrir pasta de logs** nas Configurações).
 - **Pacotes `.zip` importados:** extraídos em `%APPDATA%\soundgrid-desktop\imported-packages\`.
 
 ---
