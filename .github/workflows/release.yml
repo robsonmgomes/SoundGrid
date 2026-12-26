@@ -24,8 +24,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Run automated tests
+        run: npm test
+
       - name: Build Windows installers and latest.yml
-        run: npx electron-builder --win -c.generateUpdatesFilesForAllChannels=true --publish never
+        run: npm run build
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
