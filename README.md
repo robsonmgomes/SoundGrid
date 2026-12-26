@@ -41,4 +41,4 @@ npm run build
 
 ## Documentação
 
-Consulte [DOCUMENTACAO.md](DOCUMENTACAO.md) para detalhes de arquitetura, IPC, formato de arquivos de backup, atalhos e fluxo de release automático no GitHub, e [STATUS.md](STATUS.md) para o status atual (`v1.2.0`).
+Consulte [DOCUMENTACAO.md](DOCUMENTACAO.md) para detalhes de arquitetura, IPC, formato de arquivos de backup, atalhos e fluxo de release automático no GitHub, e [STATUS.md](STATUS.md) para o status atual (`v1.2.1`).

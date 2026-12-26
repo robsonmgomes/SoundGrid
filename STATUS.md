@@ -1,6 +1,6 @@
 # Status Atual do Projeto — SoundGrid
 
-**Versão:** `1.2.0`  
+**Versão:** `1.2.1`  
 **Stack:** Electron `^35.1.5` • `electron-builder` `^26.0.12` • `electron-updater` • HTML/CSS/JS puro  
 **Diretório:** `G:\SoundGrid`  
 **Repositório:** `https://github.com/robsonmgomes/SoundGrid`

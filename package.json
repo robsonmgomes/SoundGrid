@@ -1,6 +1,6 @@
 {
   "name": "soundgrid-desktop",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Botoneira e player de playlists desktop com ordem personalizada e abas configuráveis.",
   "main": "src/main/main.js",
   "scripts": {
@@ -45,6 +45,7 @@
       ]
     },
     "nsis": {
+      "artifactName": "SoundGrid-Setup-${version}.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
@@ -52,6 +53,9 @@
       "shortcutName": "SoundGrid",
       "installerIcon": "src/assets/icon.ico",
       "uninstallerIcon": "src/assets/icon.ico"
+    },
+    "portable": {
+      "artifactName": "SoundGrid-${version}.${ext}"
     }
   },
   "devDependencies": {
