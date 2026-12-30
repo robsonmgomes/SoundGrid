@@ -133,4 +133,12 @@ test('normalizeConfig clamps out-of-range values and preserves valid settings', 
   assert.equal(cfg.minimizeToTray, true);
   assert.equal(cfg.enabledTabs.musicas, true);
   assert.equal(cfg.activeTab, 'musicas');
+  assert.equal(cfg.masterPan, 0);
+
+  const clampedPan = normalizeConfig({ masterPan: -3 });
+  assert.equal(clampedPan.masterPan, -1);
+  const clampedPanMax = normalizeConfig({ masterPan: 2.5 });
+  assert.equal(clampedPanMax.masterPan, 1);
+  const validPan = normalizeConfig({ masterPan: -0.35 });
+  assert.equal(validPan.masterPan, -0.35);
 });

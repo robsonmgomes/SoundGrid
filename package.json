@@ -1,6 +1,6 @@
 {
   "name": "soundgrid-desktop",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "Botoneira e player de playlists desktop com ordem personalizada e abas configuráveis.",
   "main": "src/main/main.js",
   "scripts": {

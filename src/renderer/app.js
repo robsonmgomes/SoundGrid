@@ -83,6 +83,9 @@ const connectionStatusEl = document.getElementById('connection-status');
 const btnMuteMaster = document.getElementById('btn-mute-master');
 const masterVolumeEl = document.getElementById('master-volume');
 const masterVolumeValueEl = document.getElementById('master-volume-value');
+const masterPanKnobEl = document.getElementById('master-pan-knob');
+const masterPanPointerEl = document.getElementById('master-pan-pointer');
+const masterPanValueEl = document.getElementById('master-pan-value');
 const vuMeterEl = document.getElementById('vu-meter');
 const fadeSelectEl = document.getElementById('fade-select');
 
@@ -476,6 +479,7 @@ function getVisiblePadCount() {
 let sharedAudioCtx = null;
 let sharedAnalyser = null;
 let sharedLimiter = null;
+let sharedPanner = null;
 let eqBassFilter = null;
 let eqMidFilter = null;
 let eqTrebleFilter = null;
@@ -577,12 +581,16 @@ async function ensureSharedAudioGraph() {
     sharedAnalyser.fftSize = 256;
     vuDataArray = new Uint8Array(sharedAnalyser.frequencyBinCount);
 
+    sharedPanner = sharedAudioCtx.createStereoPanner();
+
     sharedLimiter.connect(eqBassFilter);
     eqBassFilter.connect(eqMidFilter);
     eqMidFilter.connect(eqTrebleFilter);
-    eqTrebleFilter.connect(sharedAnalyser);
+    eqTrebleFilter.connect(sharedPanner);
+    sharedPanner.connect(sharedAnalyser);
     sharedAnalyser.connect(sharedAudioCtx.destination);
     applyEqSettings();
+    applyMasterPan(config?.masterPan ?? 0, false);
   }
   if (sharedAudioCtx.state === 'suspended') {
     await sharedAudioCtx.resume();
@@ -2689,6 +2697,124 @@ if (btnMuteMaster) {
   });
 }
 
+function formatPanLabel(pan) {
+  const pct = Math.round(pan * 100);
+  if (pct === 0) return 'C';
+  return pct < 0 ? `L${Math.abs(pct)}` : `R${pct}`;
+}
+
+function updatePanKnobUI(pan) {
+  if (!masterPanKnobEl) return;
+  const clamped = Math.max(-1, Math.min(1, Number(pan) || 0));
+  const angle = clamped * 135;
+  const pct = Math.round(clamped * 100);
+  const label = formatPanLabel(clamped);
+
+  if (masterPanPointerEl) {
+    masterPanPointerEl.style.transform = `rotate(${angle}deg)`;
+  }
+  if (masterPanValueEl) {
+    masterPanValueEl.textContent = label;
+    masterPanValueEl.classList.toggle('is-center', pct === 0);
+  }
+  masterPanKnobEl.classList.toggle('is-center', pct === 0);
+  masterPanKnobEl.setAttribute('aria-valuenow', String(pct));
+  masterPanKnobEl.setAttribute('aria-valuetext', label);
+}
+
+function applyMasterPan(panValue, persist = true) {
+  const num = Number(panValue);
+  const clamped = Number.isFinite(num) ? Math.max(-1, Math.min(1, num)) : 0;
+  const rounded = Math.round(clamped * 100) / 100;
+  if (config) {
+    config.masterPan = rounded;
+  }
+  if (sharedPanner && sharedAudioCtx) {
+    sharedPanner.pan.setTargetAtTime(rounded, sharedAudioCtx.currentTime, 0.015);
+  }
+  updatePanKnobUI(rounded);
+  if (persist) {
+    schedulePersistConfig(350);
+  }
+}
+
+if (masterPanKnobEl) {
+  let isDraggingPan = false;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let dragStartPan = 0;
+
+  masterPanKnobEl.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    isDraggingPan = true;
+    dragStartX = e.clientX;
+    dragStartY = e.clientY;
+    dragStartPan = Number(config?.masterPan ?? 0);
+    masterPanKnobEl.classList.add('is-dragging');
+    masterPanKnobEl.setPointerCapture(e.pointerId);
+    masterPanKnobEl.focus();
+  });
+
+  masterPanKnobEl.addEventListener('pointermove', (e) => {
+    if (!isDraggingPan) return;
+    const dx = e.clientX - dragStartX;
+    const dy = e.clientY - dragStartY;
+    const raw = dragStartPan + (dx - dy) / 90;
+    const snapped = Math.abs(raw) < 0.04 ? 0 : raw;
+    applyMasterPan(snapped, false);
+  });
+
+  const endPanDrag = (e) => {
+    if (!isDraggingPan) return;
+    isDraggingPan = false;
+    masterPanKnobEl.classList.remove('is-dragging');
+    if (masterPanKnobEl.hasPointerCapture(e.pointerId)) {
+      masterPanKnobEl.releasePointerCapture(e.pointerId);
+    }
+    schedulePersistConfig(350);
+  };
+
+  masterPanKnobEl.addEventListener('pointerup', endPanDrag);
+  masterPanKnobEl.addEventListener('pointercancel', endPanDrag);
+
+  masterPanKnobEl.addEventListener('dblclick', () => {
+    applyMasterPan(0, true);
+  });
+
+  masterPanKnobEl.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      const step = e.deltaY < 0 || e.deltaX > 0 ? 0.05 : -0.05;
+      const next = (Number(config?.masterPan ?? 0)) + step;
+      const snapped = Math.abs(next) < 0.03 ? 0 : next;
+      applyMasterPan(snapped, true);
+    },
+    { passive: false }
+  );
+
+  masterPanKnobEl.addEventListener('keydown', (e) => {
+    const cur = Number(config?.masterPan ?? 0);
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      applyMasterPan(cur - 0.05, true);
+    } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      applyMasterPan(cur + 0.05, true);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      applyMasterPan(-1, true);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      applyMasterPan(1, true);
+    } else if (e.key === '0' || e.key === 'c' || e.key === 'C') {
+      e.preventDefault();
+      applyMasterPan(0, true);
+    }
+  });
+}
+
 if (minimizeToTrayCheckbox) {
   minimizeToTrayCheckbox.addEventListener('change', async () => {
     config.minimizeToTray = minimizeToTrayCheckbox.checked;
@@ -3282,6 +3408,7 @@ async function bootstrap() {
   if (initialVolPct > 0) volumeBeforeMute = initialVolPct;
   isMasterMuted = initialVolPct === 0;
   updateMuteButtonUI();
+  applyMasterPan(config.masterPan ?? 0, false);
   fadeSelectEl.value = String(config.fadeSeconds ?? 2);
   const verInfo = await window.padApi.getAppVersionInfo();
   if (appVersionLabelEl && verInfo?.version) {

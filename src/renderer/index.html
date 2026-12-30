@@ -113,6 +113,34 @@
         <div id="vu-meter" class="vu-meter" aria-hidden="true"></div>
       </div>
 
+      <div class="pan-knob-control" title="Balanço L / R (arraste ou use a roda do mouse; duplo clique para centralizar)">
+        <div
+          id="master-pan-knob"
+          class="pan-knob is-center"
+          role="slider"
+          tabindex="0"
+          aria-label="Balanço L e R"
+          aria-valuemin="-100"
+          aria-valuemax="100"
+          aria-valuenow="0"
+          aria-valuetext="C"
+        >
+          <svg class="pan-knob-svg" viewBox="0 0 44 44" width="36" height="36" aria-hidden="true">
+            <circle class="pan-knob-track" cx="22" cy="22" r="18" />
+            <line class="pan-knob-center-tick" x1="22" y1="1.5" x2="22" y2="5" />
+            <circle class="pan-knob-body" cx="22" cy="22" r="13.5" />
+            <g id="master-pan-pointer" class="pan-knob-pointer">
+              <line x1="22" y1="10.5" x2="22" y2="17" />
+            </g>
+          </svg>
+        </div>
+        <div class="pan-knob-labels">
+          <span class="pan-end-label">L</span>
+          <span id="master-pan-value" class="pan-value-label is-center">C</span>
+          <span class="pan-end-label">R</span>
+        </div>
+      </div>
+
       <span class="transport-divider" aria-hidden="true"></span>
 
       <button id="btn-settings" class="btn btn-icon" type="button" title="Configurações" aria-label="Abrir configurações">

@@ -31,6 +31,7 @@ function createDefaultConfig() {
     customOrders: {},
     continuousPlay: false,
     masterVolume: 1.0,
+    masterPan: 0,
     fadeSeconds: 2,
     singleTrackOnMusicTabs: true,
     normalizeAudio: false,
@@ -186,6 +187,10 @@ function normalizeConfig(raw, checkExists = fs.existsSync) {
     duckingEnabled: Boolean(raw?.duckingEnabled),
     duckingPercent: [20, 35, 50, 70].includes(Number(raw?.duckingPercent)) ? Number(raw.duckingPercent) : 35,
     eqEnabled: Boolean(raw?.eqEnabled),
+    masterPan:
+      typeof raw?.masterPan === 'number' && Number.isFinite(raw.masterPan)
+        ? Math.max(-1, Math.min(1, raw.masterPan))
+        : 0,
     eqBass: typeof raw?.eqBass === 'number' ? Math.max(-12, Math.min(12, raw.eqBass)) : 0,
     eqMid: typeof raw?.eqMid === 'number' ? Math.max(-12, Math.min(12, raw.eqMid)) : 0,
     eqTreble: typeof raw?.eqTreble === 'number' ? Math.max(-12, Math.min(12, raw.eqTreble)) : 0,

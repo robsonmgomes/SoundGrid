@@ -393,6 +393,7 @@ function createWindow() {
     height: 820,
     minWidth: 960,
     minHeight: 640,
+    show: false,
     backgroundColor: '#121418',
     autoHideMenuBar: true,
     title: 'SoundGrid',
@@ -421,7 +422,10 @@ function createWindow() {
     }
   });
 
-  mainWindow.maximize();
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.maximize();
+    mainWindow.show();
+  });
   mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
 }
 

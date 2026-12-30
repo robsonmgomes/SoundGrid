@@ -168,6 +168,119 @@ body {
   gap: 4px;
 }
 
+.pan-knob-control {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  user-select: none;
+}
+
+.pan-knob {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  cursor: grab;
+  outline: none;
+  touch-action: none;
+  transition: filter 0.15s ease;
+}
+
+.pan-knob:hover {
+  filter: brightness(1.12);
+}
+
+.pan-knob:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent-amber);
+}
+
+.pan-knob.is-dragging {
+  cursor: grabbing;
+}
+
+.pan-knob-svg {
+  display: block;
+  overflow: visible;
+}
+
+.pan-knob-track {
+  fill: none;
+  stroke: var(--border-subtle);
+  stroke-width: 2.5;
+  stroke-dasharray: 84.8 113.1;
+  stroke-dashoffset: -14.1;
+  transform: rotate(90deg);
+  transform-origin: 22px 22px;
+  stroke-linecap: round;
+}
+
+.pan-knob-center-tick {
+  stroke: var(--text-muted);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  opacity: 0.7;
+}
+
+.pan-knob-body {
+  fill: #232832;
+  stroke: #3b4252;
+  stroke-width: 1.5;
+}
+
+.pan-knob.is-dragging .pan-knob-body,
+.pan-knob:hover .pan-knob-body {
+  stroke: var(--accent-amber);
+}
+
+.pan-knob-pointer {
+  transform-origin: 22px 22px;
+  transition: transform 0.04s linear;
+}
+
+.pan-knob.is-dragging .pan-knob-pointer {
+  transition: none;
+}
+
+.pan-knob-pointer line {
+  stroke: var(--accent-amber);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+}
+
+.pan-knob.is-center .pan-knob-pointer line {
+  stroke: var(--text-main);
+}
+
+.pan-knob-labels {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 48px;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--text-muted);
+}
+
+.pan-end-label {
+  opacity: 0.75;
+  font-weight: 600;
+}
+
+.pan-value-label {
+  font-weight: 700;
+  color: var(--accent-amber);
+  font-variant-numeric: tabular-nums;
+  min-width: 24px;
+  text-align: center;
+}
+
+.pan-value-label.is-center {
+  color: var(--text-main);
+}
+
 .vu-meter {
   display: grid;
   grid-template-columns: repeat(32, 1fr);
